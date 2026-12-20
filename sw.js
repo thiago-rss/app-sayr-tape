@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'sayr-tape-';
-const CACHE_NAME = 'sayr-tape-v14';
+const CACHE_NAME = 'sayr-tape-v15';
 const PRECACHE_URLS = [
   './',
   './index.html',
