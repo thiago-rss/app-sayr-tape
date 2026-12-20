@@ -1,9 +1,9 @@
 /**
- * sayr-tape-processor.js (v0.2) — 4 rolos assíncronos independentes em AudioWorklet.
- * - Crossfade de emenda (splice) de 20 ms para evitar cliques em loops curtos
- * - Pré-ênfase / de-ênfase + histerese suave no feedback de fita
- * - Mute, Solo e Reverse por rolo
- * - Bounce sincronizado (1 ciclo do rolo ativo ou duração fixa) + telemetria de pico VU
+ * sayr-tape-processor.js (v0.3) — 4 rolos assíncronos independentes em AudioWorklet.
+ * - Crossfade de emenda (splice) de 20 ms
+ * - Pré-ênfase / histerese magnética suave no feedback de fita
+ * - Mute, Solo, Reverse e Drift (wow/flutter) individual por rolo
+ * - Bounce sincronizado + exportação de stems individuais (4 canais) + telemetria VU
  */
 
 const MAX_SECONDS = 30;
@@ -28,7 +28,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.maxSamples = Math.floor(sampleRate * MAX_SECONDS);
-    this.spliceSamples = Math.max(64, Math.floor(sampleRate * 0.02)); // 20 ms crossfade
+    this.spliceSamples = Math.max(64, Math.floor(sampleRate * 0.02));
     this.reels = [];
     const defaultLens = [3.1, 5.3, 7.1, 11.3];
     const defaultPans = [-0.65, -0.22, 0.22, 0.65];
@@ -42,6 +42,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         speed: 1.0,
         gain: 0.78,
         feedback: 0.88,
+        drift: 1.0,
         pan: defaultPans[i],
         muted: false,
         solo: false,
@@ -102,6 +103,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (typeof msg.speed === 'number') reel.speed = Math.max(-2, Math.min(2, msg.speed));
         if (typeof msg.gain === 'number') reel.gain = Math.max(0, Math.min(1.2, msg.gain));
         if (typeof msg.feedback === 'number') reel.feedback = Math.max(0, Math.min(0.99, msg.feedback));
+        if (typeof msg.drift === 'number') reel.drift = Math.max(0, Math.min(2.5, msg.drift));
         if (typeof msg.pan === 'number') reel.pan = Math.max(-1, Math.min(1, msg.pan));
         if (typeof msg.muted === 'boolean') reel.muted = msg.muted;
         if (typeof msg.solo === 'boolean') reel.solo = msg.solo;
@@ -145,6 +147,14 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           reel.lpState = 0;
           reel.hystState = 0;
         }
+        break;
+      }
+      case 'exportStems': {
+        const stems = this.reels.map((r) => r.buffer.slice(0, r.lengthSamples));
+        this.port.postMessage(
+          { type: 'stemsComplete', sampleRate, stems },
+          stems.map((s) => s.buffer)
+        );
         break;
       }
       case 'startBounce': {
@@ -217,7 +227,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         reel.flutterPhase += 6.7 * twoPiOverSr;
         if (reel.flutterPhase > 6.28318530718) reel.flutterPhase -= 6.28318530718;
 
-        const mod = 1 + this.wowDepth * (Math.sin(reel.wowPhase) + 0.25 * Math.sin(reel.flutterPhase));
+        const mod = 1 + this.wowDepth * reel.drift * (Math.sin(reel.wowPhase) + 0.25 * Math.sin(reel.flutterPhase));
         const pos = reel.playhead;
         const i0 = Math.floor(pos);
         const frac = pos - i0;
@@ -227,7 +237,6 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac);
 
-        // Pré-ênfase + histerese suave + desgaste LPF no overdub com splice fade nas bordas
         if (this.overdub && rIdx === this.activeReel) {
           const preEmph = dry - 0.35 * reel.preEmphPrev;
           reel.preEmphPrev = dry;
@@ -235,7 +244,6 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           const magIn = reel.lpState * reel.feedback + preEmph;
           reel.hystState = reel.hystState * this.hysteresis + softClipTanh(magIn, this.saturation) * (1 - this.hysteresis);
 
-          // Janela suave nas extremidades do buffer para evitar clique de emenda
           let edgeEnv = 1.0;
           const fade = Math.min(this.spliceSamples, Math.floor(len * 0.15));
           if (i0 < fade) edgeEnv = i0 / fade;

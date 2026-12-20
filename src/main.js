@@ -1,4 +1,10 @@
 import { encodeWavArrayBufferFromChannels, triggerBlobDownload } from './core/wav-encoder.js';
+import {
+  TAPE_DEMO_PRESETS,
+  exportTapeSayrPack,
+  parseTapeSayrPack,
+  synthesizeDemoReelBuffer
+} from './dsp/tape-demo-presets.js';
 import { TapeCanvasRenderer } from './ui/tape-canvas.js';
 
 const APP_SLUG = 'sayr-tape';
@@ -22,10 +28,10 @@ const state = {
   saturation: 1.35,
   wear: 0.28,
   reels: [
-    { lengthSec: 3.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.65, muted: false, solo: false },
-    { lengthSec: 5.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.22, muted: false, solo: false },
-    { lengthSec: 7.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.22, muted: false, solo: false },
-    { lengthSec: 11.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.65, muted: false, solo: false }
+    { lengthSec: 3.1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: -0.65, muted: false, solo: false },
+    { lengthSec: 5.3, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: -0.22, muted: false, solo: false },
+    { lengthSec: 7.1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: 0.22, muted: false, solo: false },
+    { lengthSec: 11.3, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: 0.65, muted: false, solo: false }
   ],
   phases: [0, 0, 0, 0],
   levels: [0, 0, 0, 0]
@@ -40,6 +46,10 @@ const elStatus = document.getElementById('status-pill');
 const elVuFill = document.getElementById('vu-fill');
 const btnAudio = document.getElementById('btn-audio-toggle');
 const btnExport = document.getElementById('btn-export');
+const btnExportStems = document.getElementById('btn-export-stems');
+const btnExportPack = document.getElementById('btn-export-pack');
+const inpSayrPack = document.getElementById('inp-sayrpack');
+const selDemoPreset = document.getElementById('sel-demo-preset');
 const btnMute = document.getElementById('btn-mute');
 const btnSolo = document.getElementById('btn-solo');
 const btnReverse = document.getElementById('btn-reverse');
@@ -58,6 +68,7 @@ const rngLen = document.getElementById('rng-len');
 const rngSpeed = document.getElementById('rng-speed');
 const rngFb = document.getElementById('rng-fb');
 const rngGain = document.getElementById('rng-gain');
+const rngDrift = document.getElementById('rng-drift');
 const rngSat = document.getElementById('rng-sat');
 const rngWear = document.getElementById('rng-wear');
 
@@ -65,6 +76,7 @@ const valLen = document.getElementById('val-len');
 const valSpeed = document.getElementById('val-speed');
 const valFb = document.getElementById('val-fb');
 const valGain = document.getElementById('val-gain');
+const valDrift = document.getElementById('val-drift');
 const valSat = document.getElementById('val-sat');
 const valWear = document.getElementById('val-wear');
 
@@ -111,10 +123,13 @@ function syncControlsToActiveReel() {
   valFb.textContent = `${Math.round(r.feedback * 100)}%`;
   rngGain.value = String(r.gain);
   valGain.textContent = `${Math.round(r.gain * 100)}%`;
+  rngDrift.value = String(r.drift ?? 1);
+  valDrift.textContent = `${(r.drift ?? 1).toFixed(2)}x`;
   rngSat.value = String(state.saturation);
   valSat.textContent = state.saturation.toFixed(2);
   rngWear.value = String(state.wear);
   valWear.textContent = `${Math.round(state.wear * 100)}%`;
+  chkRatioLock.checked = state.ratioLock;
 
   btnMute.classList.toggle('is-active', r.muted);
   btnMute.setAttribute('aria-pressed', String(r.muted));
@@ -163,6 +178,14 @@ async function ensureAudio() {
         btnExport.textContent = 'Bounce WAV';
         btnExport.classList.remove('is-recording');
         setStatus('WAV exportado');
+      } else if (msg?.type === 'stemsComplete') {
+        msg.stems.forEach((stem, idx) => {
+          const ab = encodeWavArrayBufferFromChannels([stem], msg.sampleRate, {
+            bitDepth: 24, normalize: true, removeDcOffset: true
+          });
+          triggerBlobDownload(new Blob([ab], { type: 'audio/wav' }), `sayr-tape-stem-R${idx + 1}.wav`);
+        });
+        setStatus('4 Stems WAV exportados');
       }
     };
     workletNode.connect(audioCtx.destination);
@@ -172,6 +195,24 @@ async function ensureAudio() {
   state.running = true;
   btnAudio.textContent = 'Pausar Áudio';
   setStatus('Ativo');
+}
+
+async function applyDemoPreset(presetId) {
+  const preset = TAPE_DEMO_PRESETS[presetId];
+  if (!preset) return;
+  await ensureAudio();
+  state.saturation = preset.saturation;
+  state.wear = preset.wear;
+  state.reels = preset.reels.map((r) => ({ ...r }));
+  syncControlsToActiveReel();
+  pushAllStateToWorklet();
+
+  const sr = audioCtx.sampleRate;
+  preset.reels.forEach((r, idx) => {
+    const buf = synthesizeDemoReelBuffer(r.lengthSec, preset.notes[idx], idx, sr);
+    workletNode.port.postMessage({ type: 'loadBuffer', reel: idx, samples: buf }, [buf.buffer]);
+  });
+  setStatus(`Demo: ${presetId}`);
 }
 
 async function toggleAudio() {
@@ -233,7 +274,7 @@ function encodePresetHash() {
   const payload = {
     s: state.saturation,
     w: state.wear,
-    r: state.reels.map((x) => [x.lengthSec, x.speed, x.feedback, x.gain])
+    r: state.reels.map((x) => [x.lengthSec, x.speed, x.feedback, x.gain, x.drift])
   };
   const b64 = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   return `#s=${b64}`;
@@ -253,6 +294,7 @@ function loadPresetFromHash() {
         state.reels[i].speed = Number(arr[1]) || 1;
         state.reels[i].feedback = Number(arr[2]) ?? 0.88;
         state.reels[i].gain = Number(arr[3]) ?? 0.78;
+        state.reels[i].drift = Number(arr[4]) ?? 1.0;
       });
     }
   } catch { /* ignore */ }
@@ -260,6 +302,9 @@ function loadPresetFromHash() {
 
 btnAudio.addEventListener('click', toggleAudio);
 btnMic.addEventListener('click', toggleMic);
+selDemoPreset.addEventListener('change', () => {
+  if (selDemoPreset.value) applyDemoPreset(selDemoPreset.value);
+});
 
 btnMute.addEventListener('click', () => {
   const r = state.reels[state.activeReel];
@@ -309,6 +354,39 @@ btnExport.addEventListener('click', async () => {
     workletNode.port.postMessage({ type: 'startBounce', durationSec });
   } else {
     workletNode.port.postMessage({ type: 'stopBounce' });
+  }
+});
+
+btnExportStems.addEventListener('click', async () => {
+  await ensureAudio();
+  workletNode.port.postMessage({ type: 'exportStems' });
+});
+
+btnExportPack.addEventListener('click', () => {
+  const pack = exportTapeSayrPack(state);
+  triggerBlobDownload(
+    new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' }),
+    'sayr-tape-patch.sayrpack'
+  );
+  setStatus('.sayrpack salvo');
+});
+
+inpSayrPack.addEventListener('change', async () => {
+  const file = inpSayrPack.files?.[0];
+  if (!file) return;
+  try {
+    const parsed = parseTapeSayrPack(JSON.parse(await file.text()));
+    state.saturation = parsed.saturation;
+    state.wear = parsed.wear;
+    state.ratioLock = parsed.ratioLock;
+    state.reels = parsed.reels;
+    syncControlsToActiveReel();
+    pushAllStateToWorklet();
+    setStatus('.sayrpack carregado');
+  } catch {
+    setStatus('.sayrpack inválido');
+  } finally {
+    inpSayrPack.value = '';
   }
 });
 
@@ -364,6 +442,13 @@ rngGain.addEventListener('input', () => {
   workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, gain: v });
 });
 
+rngDrift.addEventListener('input', () => {
+  const v = Number(rngDrift.value);
+  state.reels[state.activeReel].drift = v;
+  valDrift.textContent = `${v.toFixed(2)}x`;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, drift: v });
+});
+
 rngSat.addEventListener('input', () => {
   state.saturation = Number(rngSat.value);
   valSat.textContent = state.saturation.toFixed(2);
@@ -403,4 +488,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.2 standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.3.0-beta standalone pronto.`);

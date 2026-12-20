@@ -24,11 +24,17 @@
   <main class="stage">
     <div id="canvas-dropzone" class="canvas-wrap">
       <canvas id="primary-canvas" aria-label="4 rolos de fita assíncronos"></canvas>
-      <div class="drop-hint">Arraste um arquivo .wav/.mp3 aqui ou toque em um rolo</div>
+      <div class="drop-hint">Escolha um Preset Demo ou arraste um arquivo .wav/.mp3</div>
     </div>
 
     <section id="controls-panel" class="controls-panel" aria-label="Controles de fita">
       <div class="toolbar-row">
+        <select id="sel-demo-preset" aria-label="Presets de demonstração">
+          <option value="">Presets Demo (Áudio Pronto)…</option>
+          <option value="polyrhythm-primes">Demo: Polirritmia Prima (Fitas Sintéticas)</option>
+          <option value="harmonic-varispeed">Demo: Oitavas &amp; Reverso (Varispeed)</option>
+          <option value="lofi-drift">Demo: Fita Desgastada (Histerese &amp; Drift)</option>
+        </select>
         <div id="reel-tabs" class="chip-group" role="tablist" aria-label="Selecionar rolo"></div>
         <button id="btn-mute" type="button" class="toggle-btn" aria-pressed="false">Mute</button>
         <button id="btn-solo" type="button" class="toggle-btn" aria-pressed="false">Solo</button>
@@ -58,6 +64,10 @@
         <label class="ctrl">
           <span>Ganho: <strong id="val-gain">78%</strong></span>
           <input id="rng-gain" type="range" min="0" max="1.2" step="0.01" value="0.78" />
+        </label>
+        <label class="ctrl">
+          <span>Drift (Rolo): <strong id="val-drift">1.00x</strong></span>
+          <input id="rng-drift" type="range" min="0" max="2" step="0.05" value="1" />
         </label>
         <label class="ctrl">
           <span>Saturação: <strong id="val-sat">1.35</strong></span>
@@ -90,6 +100,12 @@
         <label class="inline-check">
           <input id="chk-ratio-lock" type="checkbox" />
           <span>Travar Razões Musicais</span>
+        </label>
+        <button id="btn-export-stems" type="button">Exportar Stems (4 WAV)</button>
+        <button id="btn-export-pack" type="button">Salvar .sayrpack</button>
+        <label class="file-btn">
+          Abrir .sayrpack
+          <input id="inp-sayrpack" type="file" accept=".sayrpack,.json" hidden />
         </label>
         <button id="btn-share-preset" type="button">Copiar Preset (#s=)</button>
       </div>
