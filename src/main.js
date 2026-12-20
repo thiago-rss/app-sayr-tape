@@ -613,6 +613,38 @@ selPrimePreset.addEventListener('change', () => {
 
 chkRatioLock.addEventListener('change', () => { state.ratioLock = chkRatioLock.checked; });
 
+const SESSION_KEY = 'sayr-tape:session:v1';
+let saveSessionTimer = null;
+function scheduleSaveSession() {
+  clearTimeout(saveSessionTimer);
+  saveSessionTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        saturation: state.saturation, wear: state.wear, cascade: state.cascade,
+        toneHz: state.toneHz, ratioLock: state.ratioLock, reels: state.reels
+      }));
+    } catch { /* ignore private mode */ }
+  }, 300);
+}
+function loadSavedSession() {
+  if (window.location.hash.startsWith('#s=')) return;
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (typeof s.saturation === 'number') state.saturation = s.saturation;
+    if (typeof s.wear === 'number') state.wear = s.wear;
+    if (typeof s.cascade === 'number') state.cascade = s.cascade;
+    if (typeof s.toneHz === 'number') state.toneHz = s.toneHz;
+    if (typeof s.ratioLock === 'boolean') state.ratioLock = s.ratioLock;
+    if (Array.isArray(s.reels) && s.reels.length === 4) {
+      state.reels = s.reels.map((r, i) => ({ ...state.reels[i], ...r }));
+    }
+  } catch { /* ignore */ }
+}
+document.getElementById('controls-panel')?.addEventListener('input', scheduleSaveSession);
+document.getElementById('controls-panel')?.addEventListener('change', scheduleSaveSession);
+loadSavedSession();
 loadPresetFromHash();
 buildReelTabs();
 syncControlsToActiveReel();
@@ -632,4 +664,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.8.0-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.9.0-rc1 standalone pronto.`);
