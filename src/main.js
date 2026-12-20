@@ -52,6 +52,7 @@ const btnExportStems = document.getElementById('btn-export-stems');
 const btnExportPack = document.getElementById('btn-export-pack');
 const inpSayrPack = document.getElementById('inp-sayrpack');
 const selDemoPreset = document.getElementById('sel-demo-preset');
+const selSampleWav = document.getElementById('sel-sample-wav');
 const btnMute = document.getElementById('btn-mute');
 const btnSolo = document.getElementById('btn-solo');
 const btnReverse = document.getElementById('btn-reverse');
@@ -276,6 +277,23 @@ async function toggleMic() {
   }
 }
 
+async function loadBundledSample(filename, targetReel = state.activeReel) {
+  await ensureAudio();
+  const res = await fetch(`./assets/samples/${filename}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const decoded = await audioCtx.decodeAudioData(await res.arrayBuffer());
+  const mono = new Float32Array(decoded.length);
+  const chCount = decoded.numberOfChannels;
+  for (let ch = 0; ch < chCount; ch++) {
+    const data = decoded.getChannelData(ch);
+    for (let i = 0; i < decoded.length; i++) mono[i] += data[i] / chCount;
+  }
+  const lenSec = Math.min(30, Math.max(0.5, decoded.duration));
+  state.reels[targetReel].lengthSec = Number(lenSec.toFixed(1));
+  syncControlsToActiveReel();
+  workletNode.port.postMessage({ type: 'loadBuffer', reel: targetReel, samples: mono }, [mono.buffer]);
+}
+
 async function loadAudioFile(file) {
   if (!file) return;
   await ensureAudio();
@@ -328,6 +346,23 @@ btnAudio.addEventListener('click', toggleAudio);
 btnMic.addEventListener('click', toggleMic);
 selDemoPreset.addEventListener('change', () => {
   if (selDemoPreset.value) applyDemoPreset(selDemoPreset.value);
+});
+
+selSampleWav?.addEventListener('change', async () => {
+  const val = selSampleWav.value;
+  if (!val) return;
+  try {
+    if (val === 'all') {
+      const list = ['oud-phrase-d.wav', 'harmonic-chime.wav', 'perc-pulse-78.wav'];
+      for (let i = 0; i < list.length; i++) await loadBundledSample(list[i], i);
+      setStatus('3 amostras .WAV carregadas (R1–R3)');
+    } else {
+      await loadBundledSample(val, state.activeReel);
+      setStatus(`WAV carregado em R${state.activeReel + 1}`);
+    }
+  } catch {
+    setStatus('Falha ao carregar amostra .WAV');
+  }
 });
 
 btnMute.addEventListener('click', () => {
@@ -556,4 +591,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.6.0-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.7.0-beta standalone pronto.`);

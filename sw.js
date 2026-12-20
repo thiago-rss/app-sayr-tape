@@ -1,10 +1,13 @@
 const CACHE_PREFIX = 'sayr-tape-';
-const CACHE_NAME = 'sayr-tape-v5';
+const CACHE_NAME = 'sayr-tape-v6';
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './assets/icon.svg',
+  './assets/samples/oud-phrase-d.wav',
+  './assets/samples/harmonic-chime.wav',
+  './assets/samples/perc-pulse-78.wav',
   './src/main.js',
   './src/styles.css',
   './src/core/wav-encoder.js',
