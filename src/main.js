@@ -661,7 +661,16 @@ window.addEventListener('keydown', (ev) => {
 const renderer = new TapeCanvasRenderer(
   document.getElementById('primary-canvas'),
   () => state,
-  (idx) => selectReel(idx)
+  (idx) => selectReel(idx),
+  (idx, phase) => {
+    state.phases[idx] = phase;
+    workletNode?.port.postMessage({ type: 'seekReel', reel: idx, phase });
+  },
+  (idx) => {
+    state.reels[idx].muted = !state.reels[idx].muted;
+    workletNode?.port.postMessage({ type: 'setReelParam', reel: idx, muted: state.reels[idx].muted });
+    syncControlsToActiveReel();
+  }
 );
 renderer.start();
 
