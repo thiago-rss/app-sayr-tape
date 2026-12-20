@@ -1,8 +1,9 @@
 /**
- * sayr-tape-processor.js (v0.4) — 4 rolos assíncronos independentes em AudioWorklet.
+ * sayr-tape-processor.js (v1.0.0) — 4 rolos assíncronos independentes em AudioWorklet.
  * - Crossfade de emenda (splice) de 20 ms
+ * - Loop In / Loop Out editáveis por rolo (micro-loop slicing)
+ * - Tape Stop físico com inércia de capstan (rampa suave até 0x)
  * - Desgaste/LPF, Feedback (echo tap), Saturação assimétrica e Wow/Flutter audíveis em tempo real
- * - Scrub/Seek direto de cabeçote (seekReel) + Mute, Solo, Reverse, Freeze, Cascade e Master Tone
  */
 
 const MAX_SECONDS = 30;
@@ -43,6 +44,8 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         echoBuf: new Float32Array(echoLen),
         echoPtr: 0,
         lengthSamples: Math.min(this.maxSamples, Math.floor(defaultLens[i] * sampleRate)),
+        loopStart: 0.0,
+        loopEnd: 1.0,
         playhead: 0,
         speed: 1.0,
         gain: 0.78,
@@ -65,6 +68,8 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.activeReel = 0;
     this.overdub = false;
     this.freeze = false;
+    this.tapeStop = false;
+    this.motorFactor = 1.0;
     this.cascade = 0;
     this.toneHz = 14000;
     this.toneL = 0;
@@ -129,6 +134,14 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           reel.lengthSamples = Math.min(this.maxSamples, Math.floor(clamped * sampleRate));
           reel.playhead = reel.playhead % reel.lengthSamples;
         }
+        if (typeof msg.loopStart === 'number') {
+          reel.loopStart = Math.max(0, Math.min(0.92, msg.loopStart));
+          if (reel.loopEnd < reel.loopStart + 0.05) reel.loopEnd = Math.min(1, reel.loopStart + 0.05);
+        }
+        if (typeof msg.loopEnd === 'number') {
+          reel.loopEnd = Math.max(0.08, Math.min(1, msg.loopEnd));
+          if (reel.loopStart > reel.loopEnd - 0.05) reel.loopStart = Math.max(0, reel.loopEnd - 0.05);
+        }
         if (typeof msg.speed === 'number') reel.speed = Math.max(-2, Math.min(2, msg.speed));
         if (typeof msg.gain === 'number') reel.gain = Math.max(0, Math.min(1.2, msg.gain));
         if (typeof msg.feedback === 'number') reel.feedback = Math.max(0, Math.min(0.99, msg.feedback));
@@ -150,6 +163,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           this.overdub = msg.overdub;
         }
         if (typeof msg.freeze === 'boolean') this.freeze = msg.freeze;
+        if (typeof msg.tapeStop === 'boolean') this.tapeStop = msg.tapeStop;
         if (typeof msg.cascade === 'number') this.cascade = Math.max(0, Math.min(0.65, msg.cascade));
         if (typeof msg.toneHz === 'number') this.toneHz = Math.max(600, Math.min(16000, msg.toneHz));
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
@@ -159,7 +173,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (typeof msg.inputMonitor === 'number') this.inputMonitor = Math.max(0, Math.min(1, msg.inputMonitor));
         break;
       case 'syncHeads': {
-        for (let i = 0; i < NUM_REELS; i++) this.reels[i].playhead = 0;
+        for (let i = 0; i < NUM_REELS; i++) {
+          this.reels[i].playhead = this.reels[i].loopStart * this.reels[i].lengthSamples;
+        }
         break;
       }
       case 'clearReel': {
@@ -182,7 +198,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           reel.buffer.set(msg.samples.subarray(0, count), 0);
           reel.lengthSamples = Math.max(Math.floor(0.25 * sampleRate), count);
           this.applySpliceCrossfade(reel.buffer, reel.lengthSamples);
-          reel.playhead = 0;
+          reel.playhead = reel.loopStart * reel.lengthSamples;
           reel.lpState = 0;
           reel.playLpState = 0;
           reel.hystState = 0;
@@ -248,16 +264,21 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     const inL = input?.[0];
     const inR = input?.[1] || inL;
 
-    // Wear controls real-time playback low-pass cutoff (18kHz down to 1.4kHz) + subtle tape hiss
-    const wearCutoff = 1400 + Math.pow(1 - this.wear, 2.2) * 16600;
+    const wearCutoff = 1200 + Math.pow(1 - this.wear, 2.2) * 16800;
     const playLpAlpha = Math.min(1.0, 1 - Math.exp((-2 * Math.PI * wearCutoff) / sampleRate));
     const lpAlpha = 0.08 + (1 - this.wear) * 0.85;
     const toneAlpha = this.toneHz >= 15500 ? 1.0 : Math.min(1.0, 1 - Math.exp((-2 * Math.PI * this.toneHz) / sampleRate));
     const hissLevel = this.wear * this.wear * 0.008;
     const twoPiOverSr = (2 * Math.PI) / sampleRate;
     const anySolo = this.reels.some((r) => r.solo);
+    const motorTarget = this.tapeStop ? 0.0 : 1.0;
+    const motorRate = this.tapeStop ? 1 / (sampleRate * 0.55) : 1 / (sampleRate * 0.25);
 
     for (let i = 0; i < blockLen; i++) {
+      // Physical capstan inertia ramp for Tape Stop
+      if (this.motorFactor < motorTarget) this.motorFactor = Math.min(motorTarget, this.motorFactor + motorRate);
+      else if (this.motorFactor > motorTarget) this.motorFactor = Math.max(motorTarget, this.motorFactor - motorRate);
+
       const dry = inL ? 0.5 * (inL[i] + (inR ? inR[i] : inL[i])) : 0;
       let mixL = dry * this.inputMonitor;
       let mixR = dry * this.inputMonitor;
@@ -266,6 +287,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       for (let rIdx = 0; rIdx < NUM_REELS; rIdx++) {
         const reel = this.reels[rIdx];
         const len = reel.lengthSamples;
+        const winStart = Math.floor(reel.loopStart * len);
+        const winEnd = Math.max(winStart + 128, Math.floor(reel.loopEnd * len));
+        const winLen = winEnd - winStart;
         const buf = reel.buffer;
 
         reel.wowPhase += reel.wowRate * twoPiOverSr;
@@ -273,7 +297,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         reel.flutterPhase += 6.7 * twoPiOverSr;
         if (reel.flutterPhase > 6.28318530718) reel.flutterPhase -= 6.28318530718;
 
-        const mod = 1 + this.wowDepth * reel.drift * (Math.sin(reel.wowPhase) + 0.35 * Math.sin(reel.flutterPhase));
+        const mod = (1 + this.wowDepth * reel.drift * (Math.sin(reel.wowPhase) + 0.35 * Math.sin(reel.flutterPhase))) * this.motorFactor;
         const pos = reel.playhead;
         const i0 = Math.floor(pos);
         const frac = pos - i0;
@@ -281,27 +305,27 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         const i1 = (i0 + 1) % len;
         const i2 = (i0 + 2) % len;
 
-        const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac);
+        // Smooth edge crossfade at Loop In / Loop Out window
+        let winEnv = 1.0;
+        const edgeFade = Math.min(256, Math.floor(winLen * 0.1));
+        const rel = i0 - winStart;
+        if (rel >= 0 && rel < edgeFade) winEnv = rel / edgeFade;
+        else if (rel > winLen - edgeFade && rel <= winLen) winEnv = Math.max(0, (winLen - rel) / edgeFade);
+
+        const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac) * winEnv * (this.motorFactor > 0.01 ? 1 : this.motorFactor * 100);
 
         if (this.cascade > 0.001 && !this.freeze && prevReelOut !== 0) {
           buf[i0] = warmTapeSaturate(buf[i0] * (1 - this.cascade * 0.25) + prevReelOut * this.cascade * 0.35, this.saturation);
         }
-        if (this.overdub && !this.freeze && rIdx === this.activeReel) {
+        if (this.overdub && !this.freeze && rIdx === this.activeReel && this.motorFactor > 0.1) {
           const preEmph = dry - 0.35 * reel.preEmphPrev;
           reel.preEmphPrev = dry;
           reel.lpState += lpAlpha * (readSample - reel.lpState);
           const magIn = reel.lpState * reel.feedback + preEmph;
           reel.hystState = reel.hystState * this.hysteresis + warmTapeSaturate(magIn, this.saturation) * (1 - this.hysteresis);
-
-          let edgeEnv = 1.0;
-          const fade = Math.min(this.spliceSamples, Math.floor(len * 0.15));
-          if (i0 < fade) edgeEnv = i0 / fade;
-          else if (i0 > len - fade) edgeEnv = (len - i0) / fade;
-
-          buf[i0] = reel.hystState * edgeEnv;
+          buf[i0] = reel.hystState * winEnv;
         }
 
-        // Live tape playback coloring: wear LPF + subtle hiss + live echo tap controlled by feedback
         const echoSample = reel.echoBuf[reel.echoPtr];
         const fbEcho = this.freeze ? 0 : Math.min(0.72, reel.feedback * 0.62);
         const colored = readSample + echoSample * fbEcho * 0.45;
@@ -310,7 +334,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         reel.echoPtr = (reel.echoPtr + 1) % reel.echoBuf.length;
 
         const audible = anySolo ? reel.solo : !reel.muted;
-        const satOut = warmTapeSaturate(reel.playLpState + (hissLevel > 0 ? this.nextNoise() * hissLevel : 0), this.saturation);
+        const satOut = warmTapeSaturate(reel.playLpState + (hissLevel > 0 && this.motorFactor > 0.05 ? this.nextNoise() * hissLevel : 0), this.saturation);
         const outSample = audible ? satOut * reel.gain : 0;
         prevReelOut = outSample;
         reel.rmsAcc += outSample * outSample;
@@ -320,8 +344,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         mixR += outSample * Math.sin(panAngle);
 
         let nextPos = pos + reel.speed * mod;
-        if (nextPos >= len) nextPos -= len;
-        else if (nextPos < 0) nextPos += len;
+        if (nextPos >= winEnd) nextPos = winStart + (nextPos - winEnd);
+        else if (nextPos < winStart) nextPos = winEnd - (winStart - nextPos);
+        if (nextPos < winStart || nextPos >= winEnd) nextPos = winStart;
         reel.playhead = nextPos;
       }
 
