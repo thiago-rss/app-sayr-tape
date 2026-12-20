@@ -24,6 +24,7 @@ const state = {
   overdub: false,
   freeze: false,
   cascade: 0,
+  toneHz: 14000,
   micActive: false,
   bouncing: false,
   ratioLock: false,
@@ -62,6 +63,7 @@ const btnFreeze = document.getElementById('btn-freeze');
 const btnSyncHeads = document.getElementById('btn-sync-heads');
 const btnSeed = document.getElementById('btn-seed');
 const btnMic = document.getElementById('btn-mic');
+const btnResetMix = document.getElementById('btn-reset-mix');
 const btnClearReel = document.getElementById('btn-clear-reel');
 const btnSharePreset = document.getElementById('btn-share-preset');
 const inpAudioFile = document.getElementById('inp-audio-file');
@@ -80,6 +82,7 @@ const rngDrift = document.getElementById('rng-drift');
 const rngSat = document.getElementById('rng-sat');
 const rngWear = document.getElementById('rng-wear');
 const rngCascade = document.getElementById('rng-cascade');
+const rngTone = document.getElementById('rng-tone');
 
 const valLen = document.getElementById('val-len');
 const valSpeed = document.getElementById('val-speed');
@@ -90,6 +93,7 @@ const valDrift = document.getElementById('val-drift');
 const valSat = document.getElementById('val-sat');
 const valWear = document.getElementById('val-wear');
 const valCascade = document.getElementById('val-cascade');
+const valTone = document.getElementById('val-tone');
 
 function setStatus(text) { if (elStatus) elStatus.textContent = text; }
 
@@ -161,6 +165,10 @@ function syncControlsToActiveReel() {
     rngCascade.value = String(state.cascade);
     valCascade.textContent = `${Math.round(state.cascade * 100)}%`;
   }
+  if (rngTone && valTone) {
+    rngTone.value = String(state.toneHz);
+    valTone.textContent = state.toneHz >= 1000 ? `${(state.toneHz / 1000).toFixed(1)} kHz` : `${state.toneHz} Hz`;
+  }
 }
 
 function pushAllStateToWorklet() {
@@ -174,6 +182,7 @@ function pushAllStateToWorklet() {
     overdub: state.overdub,
     freeze: state.freeze,
     cascade: state.cascade,
+    toneHz: state.toneHz,
     saturation: state.saturation,
     wear: state.wear,
     hysteresis: 0.1 + state.wear * 0.55,
@@ -435,6 +444,15 @@ btnSyncHeads?.addEventListener('click', () => {
   setStatus('4 cabeçotes alinhados em fase');
 });
 
+btnResetMix?.addEventListener('click', () => {
+  const defaultPans = [-0.65, -0.22, 0.22, 0.65];
+  state.reels.forEach((r, i) => { r.speed = 1.0; r.gain = 0.78; r.feedback = 0.88; r.drift = 1.0; r.pan = defaultPans[i]; r.muted = false; r.solo = false; });
+  state.cascade = 0; state.toneHz = 14000; state.freeze = false;
+  syncControlsToActiveReel();
+  pushAllStateToWorklet();
+  setStatus('Mix restaurado (buffers mantidos)');
+});
+
 btnClearReel.addEventListener('click', () => {
   workletNode?.port.postMessage({ type: 'clearReel', reel: state.activeReel });
   setStatus(`R${state.activeReel + 1} limpo`);
@@ -554,6 +572,12 @@ rngCascade?.addEventListener('input', () => {
   workletNode?.port.postMessage({ type: 'setGlobal', cascade: state.cascade });
 });
 
+rngTone?.addEventListener('input', () => {
+  state.toneHz = Number(rngTone.value);
+  if (valTone) valTone.textContent = state.toneHz >= 1000 ? `${(state.toneHz / 1000).toFixed(1)} kHz` : `${state.toneHz} Hz`;
+  workletNode?.port.postMessage({ type: 'setGlobal', toneHz: state.toneHz });
+});
+
 rngDrift.addEventListener('input', () => {
   const v = Number(rngDrift.value);
   state.reels[state.activeReel].drift = v;
@@ -608,4 +632,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.7.1-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.8.0-beta standalone pronto.`);

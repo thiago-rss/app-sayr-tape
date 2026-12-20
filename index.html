@@ -55,6 +55,7 @@
         </label>
         <button id="btn-sync-heads" type="button" title="Realinhar todos os 4 cabeçotes em fase">Alinhar Fase</button>
         <button id="btn-seed" type="button">Semear Rolo</button>
+        <button id="btn-reset-mix" type="button">Resetar Mix</button>
         <button id="btn-clear-reel" type="button">Limpar Rolo</button>
       </div>
 
@@ -94,6 +95,10 @@
         <label class="ctrl">
           <span>Cascata R→R: <strong id="val-cascade">0%</strong></span>
           <input id="rng-cascade" type="range" min="0" max="0.65" step="0.01" value="0" />
+        </label>
+        <label class="ctrl">
+          <span>Tone (LPF): <strong id="val-tone">14.0 kHz</strong></span>
+          <input id="rng-tone" type="range" min="800" max="16000" step="100" value="14000" />
         </label>
       </div>
 

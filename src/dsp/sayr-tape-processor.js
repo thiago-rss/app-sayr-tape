@@ -60,6 +60,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.overdub = false;
     this.freeze = false;
     this.cascade = 0;
+    this.toneHz = 14000;
+    this.toneL = 0;
+    this.toneR = 0;
     this.saturation = 1.35;
     this.wear = 0.28;
     this.hysteresis = 0.25;
@@ -124,6 +127,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         }
         if (typeof msg.freeze === 'boolean') this.freeze = msg.freeze;
         if (typeof msg.cascade === 'number') this.cascade = Math.max(0, Math.min(0.65, msg.cascade));
+        if (typeof msg.toneHz === 'number') this.toneHz = Math.max(600, Math.min(16000, msg.toneHz));
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
         if (typeof msg.wear === 'number') this.wear = Math.max(0, Math.min(0.95, msg.wear));
         if (typeof msg.hysteresis === 'number') this.hysteresis = Math.max(0, Math.min(0.85, msg.hysteresis));
@@ -217,6 +221,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     const inR = input?.[1] || inL;
 
     const lpAlpha = 0.08 + (1 - this.wear) * 0.85;
+    const toneAlpha = this.toneHz >= 15500 ? 1.0 : Math.min(1.0, 1 - Math.exp((-2 * Math.PI * this.toneHz) / sampleRate));
     const twoPiOverSr = (2 * Math.PI) / sampleRate;
     const anySolo = this.reels.some((r) => r.solo);
 
@@ -279,8 +284,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         reel.playhead = nextPos;
       }
 
-      const finalL = softClipTanh(mixL, 1.0);
-      const finalR = softClipTanh(mixR, 1.0);
+      this.toneL += toneAlpha * (softClipTanh(mixL, 1.0) - this.toneL);
+      this.toneR += toneAlpha * (softClipTanh(mixR, 1.0) - this.toneR);
+      const finalL = this.toneL;
+      const finalR = this.toneR;
       outL[i] = finalL;
       outR[i] = finalR;
       const pk = Math.max(Math.abs(finalL), Math.abs(finalR));

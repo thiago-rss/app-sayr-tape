@@ -1,6 +1,6 @@
 {
   "name": "app-sayr-tape",
-  "version": "0.7.1-beta",
+  "version": "0.8.0-beta",
   "private": true,
   "type": "module",
   "description": "Sayr Tape — Fitas assíncronas e micro-loops standalone em AudioWorklet",
