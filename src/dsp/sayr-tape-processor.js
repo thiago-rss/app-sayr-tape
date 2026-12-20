@@ -1,5 +1,9 @@
 /**
- * sayr-tape-processor.js — 4 rolos assíncronos independentes em AudioWorklet.
+ * sayr-tape-processor.js (v0.2) — 4 rolos assíncronos independentes em AudioWorklet.
+ * - Crossfade de emenda (splice) de 20 ms para evitar cliques em loops curtos
+ * - Pré-ênfase / de-ênfase + histerese suave no feedback de fita
+ * - Mute, Solo e Reverse por rolo
+ * - Bounce sincronizado (1 ciclo do rolo ativo ou duração fixa) + telemetria de pico VU
  */
 
 const MAX_SECONDS = 30;
@@ -24,6 +28,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.maxSamples = Math.floor(sampleRate * MAX_SECONDS);
+    this.spliceSamples = Math.max(64, Math.floor(sampleRate * 0.02)); // 20 ms crossfade
     this.reels = [];
     const defaultLens = [3.1, 5.3, 7.1, 11.3];
     const defaultPans = [-0.65, -0.22, 0.22, 0.65];
@@ -39,7 +44,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         feedback: 0.88,
         pan: defaultPans[i],
         muted: false,
+        solo: false,
         lpState: 0,
+        hystState: 0,
+        preEmphPrev: 0,
         wowPhase: i * 1.47,
         wowRate: wowRates[i],
         flutterPhase: i * 2.13,
@@ -51,19 +59,30 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.overdub = false;
     this.saturation = 1.35;
     this.wear = 0.28;
+    this.hysteresis = 0.25;
     this.wowDepth = 0.0025;
     this.inputMonitor = 0.35;
 
     this.isBouncing = false;
-    this.bounceMaxFrames = Math.floor(sampleRate * 60);
+    this.bounceTargetFrames = Math.floor(sampleRate * 60);
     this.bounceL = [];
     this.bounceR = [];
     this.bounceFrames = 0;
 
+    this.masterPeak = 0;
     this.telemetryCounter = 0;
     this.telemetryInterval = Math.max(1, Math.floor(sampleRate / 30 / 128));
 
     this.port.onmessage = (event) => this.handleMessage(event.data);
+  }
+
+  applySpliceCrossfade(buf, len) {
+    const fade = Math.min(this.spliceSamples, Math.floor(len * 0.2));
+    for (let i = 0; i < fade; i++) {
+      const w = 0.5 * (1 - Math.cos((Math.PI * i) / fade));
+      buf[i] *= w;
+      buf[len - 1 - i] *= w;
+    }
   }
 
   handleMessage(msg) {
@@ -85,15 +104,23 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (typeof msg.feedback === 'number') reel.feedback = Math.max(0, Math.min(0.99, msg.feedback));
         if (typeof msg.pan === 'number') reel.pan = Math.max(-1, Math.min(1, msg.pan));
         if (typeof msg.muted === 'boolean') reel.muted = msg.muted;
+        if (typeof msg.solo === 'boolean') reel.solo = msg.solo;
         break;
       }
       case 'setGlobal':
         if (typeof msg.activeReel === 'number') {
           this.activeReel = Math.max(0, Math.min(NUM_REELS - 1, msg.activeReel));
         }
-        if (typeof msg.overdub === 'boolean') this.overdub = msg.overdub;
+        if (typeof msg.overdub === 'boolean') {
+          if (this.overdub && !msg.overdub) {
+            const r = this.reels[this.activeReel];
+            if (r) this.applySpliceCrossfade(r.buffer, r.lengthSamples);
+          }
+          this.overdub = msg.overdub;
+        }
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
         if (typeof msg.wear === 'number') this.wear = Math.max(0, Math.min(0.95, msg.wear));
+        if (typeof msg.hysteresis === 'number') this.hysteresis = Math.max(0, Math.min(0.85, msg.hysteresis));
         if (typeof msg.wowDepth === 'number') this.wowDepth = Math.max(0, Math.min(0.02, msg.wowDepth));
         if (typeof msg.inputMonitor === 'number') this.inputMonitor = Math.max(0, Math.min(1, msg.inputMonitor));
         break;
@@ -102,15 +129,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (reel) {
           reel.buffer.fill(0);
           reel.lpState = 0;
+          reel.hystState = 0;
         }
         break;
       }
-      case 'clearAll':
-        for (const r of this.reels) {
-          r.buffer.fill(0);
-          r.lpState = 0;
-        }
-        break;
       case 'loadBuffer': {
         const reel = this.reels[msg.reel ?? this.activeReel];
         if (reel && msg.samples instanceof Float32Array) {
@@ -118,17 +140,24 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           const count = Math.min(this.maxSamples, msg.samples.length);
           reel.buffer.set(msg.samples.subarray(0, count), 0);
           reel.lengthSamples = Math.max(Math.floor(0.25 * sampleRate), count);
+          this.applySpliceCrossfade(reel.buffer, reel.lengthSamples);
           reel.playhead = 0;
           reel.lpState = 0;
+          reel.hystState = 0;
         }
         break;
       }
-      case 'startBounce':
+      case 'startBounce': {
         this.isBouncing = true;
         this.bounceL = [];
         this.bounceR = [];
         this.bounceFrames = 0;
+        const sec = typeof msg.durationSec === 'number' && msg.durationSec > 0
+          ? Math.min(60, msg.durationSec)
+          : 60;
+        this.bounceTargetFrames = Math.floor(sampleRate * sec);
         break;
+      }
       case 'stopBounce':
         this.finishBounce();
         break;
@@ -171,6 +200,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
     const lpAlpha = 0.08 + (1 - this.wear) * 0.85;
     const twoPiOverSr = (2 * Math.PI) / sampleRate;
+    const anySolo = this.reels.some((r) => r.solo);
 
     for (let i = 0; i < blockLen; i++) {
       const dry = inL ? 0.5 * (inL[i] + (inR ? inR[i] : inL[i])) : 0;
@@ -197,12 +227,25 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac);
 
+        // Pré-ênfase + histerese suave + desgaste LPF no overdub com splice fade nas bordas
         if (this.overdub && rIdx === this.activeReel) {
+          const preEmph = dry - 0.35 * reel.preEmphPrev;
+          reel.preEmphPrev = dry;
           reel.lpState += lpAlpha * (readSample - reel.lpState);
-          buf[i0] = softClipTanh(reel.lpState * reel.feedback + dry, this.saturation);
+          const magIn = reel.lpState * reel.feedback + preEmph;
+          reel.hystState = reel.hystState * this.hysteresis + softClipTanh(magIn, this.saturation) * (1 - this.hysteresis);
+
+          // Janela suave nas extremidades do buffer para evitar clique de emenda
+          let edgeEnv = 1.0;
+          const fade = Math.min(this.spliceSamples, Math.floor(len * 0.15));
+          if (i0 < fade) edgeEnv = i0 / fade;
+          else if (i0 > len - fade) edgeEnv = (len - i0) / fade;
+
+          buf[i0] = reel.hystState * edgeEnv;
         }
 
-        const outSample = reel.muted ? 0 : softClipTanh(readSample, this.saturation) * reel.gain;
+        const audible = anySolo ? reel.solo : !reel.muted;
+        const outSample = audible ? softClipTanh(readSample, this.saturation) * reel.gain : 0;
         reel.rmsAcc += outSample * outSample;
 
         const panAngle = (reel.pan * 0.5 + 0.5) * 1.57079632679;
@@ -215,15 +258,19 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         reel.playhead = nextPos;
       }
 
-      outL[i] = softClipTanh(mixL, 1.0);
-      outR[i] = softClipTanh(mixR, 1.0);
+      const finalL = softClipTanh(mixL, 1.0);
+      const finalR = softClipTanh(mixR, 1.0);
+      outL[i] = finalL;
+      outR[i] = finalR;
+      const pk = Math.max(Math.abs(finalL), Math.abs(finalR));
+      if (pk > this.masterPeak) this.masterPeak = pk;
     }
 
     if (this.isBouncing) {
       this.bounceL.push(new Float32Array(outL));
       this.bounceR.push(new Float32Array(outR));
       this.bounceFrames += blockLen;
-      if (this.bounceFrames >= this.bounceMaxFrames) {
+      if (this.bounceFrames >= this.bounceTargetFrames) {
         this.finishBounce();
       }
     }
@@ -244,8 +291,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         type: 'telemetry',
         phases,
         levels,
+        peak: this.masterPeak,
         bounceSec: this.isBouncing ? this.bounceFrames / sampleRate : 0
       });
+      this.masterPeak *= 0.65;
     }
 
     return true;

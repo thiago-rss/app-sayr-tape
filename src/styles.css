@@ -47,7 +47,24 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 130px;
+  max-width: 110px;
+}
+
+.vu-track {
+  width: 44px;
+  height: 6px;
+  background: var(--surface-2);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.vu-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #5bc0be, #e5a93c 75%, #ff5f6d);
+  transition: width 60ms linear;
 }
 
 .header-actions { display: flex; gap: 6px; flex-shrink: 0; }
@@ -109,4 +126,4 @@ button.is-recording { border-color: var(--danger); background: rgba(255, 95, 109
 .ctrl strong { color: var(--text); font-weight: 600; }
 .ctrl input[type="range"] { width: 100%; accent-color: var(--accent); }
 .inline-select, .inline-check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; color: var(--muted); }
-.secondary-row select { max-width: 240px; }
+.secondary-row select { max-width: 220px; }

@@ -22,10 +22,10 @@ const state = {
   saturation: 1.35,
   wear: 0.28,
   reels: [
-    { lengthSec: 3.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.65, muted: false },
-    { lengthSec: 5.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.22, muted: false },
-    { lengthSec: 7.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.22, muted: false },
-    { lengthSec: 11.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.65, muted: false }
+    { lengthSec: 3.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.65, muted: false, solo: false },
+    { lengthSec: 5.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.22, muted: false, solo: false },
+    { lengthSec: 7.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.22, muted: false, solo: false },
+    { lengthSec: 11.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.65, muted: false, solo: false }
   ],
   phases: [0, 0, 0, 0],
   levels: [0, 0, 0, 0]
@@ -37,14 +37,19 @@ let micStream = null;
 let micSource = null;
 
 const elStatus = document.getElementById('status-pill');
+const elVuFill = document.getElementById('vu-fill');
 const btnAudio = document.getElementById('btn-audio-toggle');
 const btnExport = document.getElementById('btn-export');
+const btnMute = document.getElementById('btn-mute');
+const btnSolo = document.getElementById('btn-solo');
+const btnReverse = document.getElementById('btn-reverse');
 const btnOverdub = document.getElementById('btn-overdub');
 const btnMic = document.getElementById('btn-mic');
 const btnClearReel = document.getElementById('btn-clear-reel');
 const btnSharePreset = document.getElementById('btn-share-preset');
 const inpAudioFile = document.getElementById('inp-audio-file');
 const selPrimePreset = document.getElementById('sel-prime-preset');
+const selBounceMode = document.getElementById('sel-bounce-mode');
 const chkRatioLock = document.getElementById('chk-ratio-lock');
 const reelTabs = document.getElementById('reel-tabs');
 const dropzone = document.getElementById('canvas-dropzone');
@@ -63,19 +68,14 @@ const valGain = document.getElementById('val-gain');
 const valSat = document.getElementById('val-sat');
 const valWear = document.getElementById('val-wear');
 
-function setStatus(text) {
-  if (elStatus) elStatus.textContent = text;
-}
+function setStatus(text) { if (elStatus) elStatus.textContent = text; }
 
 function snapToMusicalRatio(v) {
   let best = MUSICAL_RATIOS[0];
   let bestDist = Infinity;
   for (const r of MUSICAL_RATIOS) {
     const d = Math.abs(v - r);
-    if (d < bestDist) {
-      bestDist = d;
-      best = r;
-    }
+    if (d < bestDist) { bestDist = d; best = r; }
   }
   return best;
 }
@@ -115,6 +115,13 @@ function syncControlsToActiveReel() {
   valSat.textContent = state.saturation.toFixed(2);
   rngWear.value = String(state.wear);
   valWear.textContent = `${Math.round(state.wear * 100)}%`;
+
+  btnMute.classList.toggle('is-active', r.muted);
+  btnMute.setAttribute('aria-pressed', String(r.muted));
+  btnSolo.classList.toggle('is-active', r.solo);
+  btnSolo.setAttribute('aria-pressed', String(r.solo));
+  btnReverse.classList.toggle('is-active', r.speed < 0);
+  btnReverse.setAttribute('aria-pressed', String(r.speed < 0));
 }
 
 function pushAllStateToWorklet() {
@@ -128,6 +135,7 @@ function pushAllStateToWorklet() {
     overdub: state.overdub,
     saturation: state.saturation,
     wear: state.wear,
+    hysteresis: 0.1 + state.wear * 0.55,
     wowDepth: 0.001 + state.wear * 0.009
   });
 }
@@ -137,21 +145,18 @@ async function ensureAudio() {
     audioCtx = new AudioContext({ latencyHint: 'interactive' });
     await audioCtx.audioWorklet.addModule('./src/dsp/sayr-tape-processor.js');
     workletNode = new AudioWorkletNode(audioCtx, 'sayr-tape-processor', {
-      numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [2]
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2]
     });
     workletNode.port.onmessage = (ev) => {
       const msg = ev.data;
       if (msg?.type === 'telemetry') {
         state.phases = msg.phases;
         state.levels = msg.levels;
-        if (state.bouncing) setStatus(`Gravando ${msg.bounceSec.toFixed(1)}s`);
+        if (elVuFill) elVuFill.style.width = `${Math.min(100, Math.round((msg.peak || 0) * 100))}%`;
+        if (state.bouncing) setStatus(`Bounce ${msg.bounceSec.toFixed(1)}s`);
       } else if (msg?.type === 'bounceComplete') {
         const ab = encodeWavArrayBufferFromChannels([msg.left, msg.right], msg.sampleRate, {
-          bitDepth: 24,
-          normalize: true,
-          removeDcOffset: true
+          bitDepth: 24, normalize: true, removeDcOffset: true
         });
         triggerBlobDownload(new Blob([ab], { type: 'audio/wav' }), 'sayr-tape-bounce.wav');
         state.bouncing = false;
@@ -170,9 +175,8 @@ async function ensureAudio() {
 }
 
 async function toggleAudio() {
-  if (!audioCtx || audioCtx.state !== 'running') {
-    await ensureAudio();
-  } else {
+  if (!audioCtx || audioCtx.state !== 'running') await ensureAudio();
+  else {
     await audioCtx.suspend();
     state.running = false;
     btnAudio.textContent = 'Retomar Áudio';
@@ -185,8 +189,7 @@ async function toggleMic() {
   if (state.micActive) {
     micSource?.disconnect();
     micStream?.getTracks().forEach((t) => t.stop());
-    micStream = null;
-    micSource = null;
+    micStream = null; micSource = null;
     state.micActive = false;
     btnMic.classList.remove('is-active');
     btnMic.setAttribute('aria-pressed', 'false');
@@ -222,10 +225,7 @@ async function loadAudioFile(file) {
   const lenSec = Math.min(30, Math.max(0.5, decoded.duration));
   state.reels[state.activeReel].lengthSec = Number(lenSec.toFixed(1));
   syncControlsToActiveReel();
-  workletNode.port.postMessage(
-    { type: 'loadBuffer', reel: state.activeReel, samples: mono },
-    [mono.buffer]
-  );
+  workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples: mono }, [mono.buffer]);
   setStatus(`Carregado em R${state.activeReel + 1}`);
 }
 
@@ -255,13 +255,32 @@ function loadPresetFromHash() {
         state.reels[i].gain = Number(arr[3]) ?? 0.78;
       });
     }
-  } catch {
-    // Ignora hash inválido
-  }
+  } catch { /* ignore */ }
 }
 
 btnAudio.addEventListener('click', toggleAudio);
 btnMic.addEventListener('click', toggleMic);
+
+btnMute.addEventListener('click', () => {
+  const r = state.reels[state.activeReel];
+  r.muted = !r.muted;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, muted: r.muted });
+  syncControlsToActiveReel();
+});
+
+btnSolo.addEventListener('click', () => {
+  const r = state.reels[state.activeReel];
+  r.solo = !r.solo;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, solo: r.solo });
+  syncControlsToActiveReel();
+});
+
+btnReverse.addEventListener('click', () => {
+  const r = state.reels[state.activeReel];
+  r.speed = r.speed === 0 ? -1 : -r.speed;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, speed: r.speed });
+  syncControlsToActiveReel();
+});
 
 btnOverdub.addEventListener('click', async () => {
   await ensureAudio();
@@ -283,7 +302,11 @@ btnExport.addEventListener('click', async () => {
     state.bouncing = true;
     btnExport.textContent = 'Parar & Salvar';
     btnExport.classList.add('is-recording');
-    workletNode.port.postMessage({ type: 'startBounce' });
+    const mode = selBounceMode.value;
+    const durationSec = mode === 'cycle'
+      ? state.reels[state.activeReel].lengthSec / Math.max(0.25, Math.abs(state.reels[state.activeReel].speed))
+      : mode === 'manual' ? 60 : Number(mode);
+    workletNode.port.postMessage({ type: 'startBounce', durationSec });
   } else {
     workletNode.port.postMessage({ type: 'stopBounce' });
   }
@@ -291,12 +314,8 @@ btnExport.addEventListener('click', async () => {
 
 btnSharePreset.addEventListener('click', async () => {
   window.history.replaceState(null, '', encodePresetHash());
-  try {
-    await navigator.clipboard.writeText(window.location.href);
-    setStatus('Preset copiado');
-  } catch {
-    setStatus('Hash atualizado');
-  }
+  try { await navigator.clipboard.writeText(window.location.href); setStatus('Preset copiado'); }
+  catch { setStatus('Hash atualizado'); }
 });
 
 inpAudioFile.addEventListener('change', (ev) => {
@@ -327,6 +346,7 @@ rngSpeed.addEventListener('input', () => {
   state.reels[state.activeReel].speed = v;
   rngSpeed.value = String(v);
   valSpeed.textContent = `${v.toFixed(2)}x`;
+  btnReverse.classList.toggle('is-active', v < 0);
   workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, speed: v });
 });
 
@@ -353,12 +373,16 @@ rngSat.addEventListener('input', () => {
 rngWear.addEventListener('input', () => {
   state.wear = Number(rngWear.value);
   valWear.textContent = `${Math.round(state.wear * 100)}%`;
-  workletNode?.port.postMessage({ type: 'setGlobal', wear: state.wear, wowDepth: 0.001 + state.wear * 0.009 });
+  workletNode?.port.postMessage({
+    type: 'setGlobal',
+    wear: state.wear,
+    hysteresis: 0.1 + state.wear * 0.55,
+    wowDepth: 0.001 + state.wear * 0.009
+  });
 });
 
 selPrimePreset.addEventListener('change', () => {
-  const nums = selPrimePreset.value.split(',').map(Number);
-  nums.forEach((len, idx) => {
+  selPrimePreset.value.split(',').map(Number).forEach((len, idx) => {
     state.reels[idx].lengthSec = len;
     workletNode?.port.postMessage({ type: 'setReelParam', reel: idx, lengthSec: len });
   });
@@ -379,4 +403,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.2 standalone pronto.`);
