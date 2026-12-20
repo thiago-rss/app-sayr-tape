@@ -22,6 +22,8 @@ const state = {
   running: false,
   activeReel: 0,
   overdub: false,
+  freeze: false,
+  cascade: 0,
   micActive: false,
   bouncing: false,
   ratioLock: false,
@@ -54,6 +56,8 @@ const btnMute = document.getElementById('btn-mute');
 const btnSolo = document.getElementById('btn-solo');
 const btnReverse = document.getElementById('btn-reverse');
 const btnOverdub = document.getElementById('btn-overdub');
+const btnFreeze = document.getElementById('btn-freeze');
+const btnSeed = document.getElementById('btn-seed');
 const btnMic = document.getElementById('btn-mic');
 const btnClearReel = document.getElementById('btn-clear-reel');
 const btnSharePreset = document.getElementById('btn-share-preset');
@@ -68,17 +72,21 @@ const rngLen = document.getElementById('rng-len');
 const rngSpeed = document.getElementById('rng-speed');
 const rngFb = document.getElementById('rng-fb');
 const rngGain = document.getElementById('rng-gain');
+const rngPan = document.getElementById('rng-pan');
 const rngDrift = document.getElementById('rng-drift');
 const rngSat = document.getElementById('rng-sat');
 const rngWear = document.getElementById('rng-wear');
+const rngCascade = document.getElementById('rng-cascade');
 
 const valLen = document.getElementById('val-len');
 const valSpeed = document.getElementById('val-speed');
 const valFb = document.getElementById('val-fb');
 const valGain = document.getElementById('val-gain');
+const valPan = document.getElementById('val-pan');
 const valDrift = document.getElementById('val-drift');
 const valSat = document.getElementById('val-sat');
 const valWear = document.getElementById('val-wear');
+const valCascade = document.getElementById('val-cascade');
 
 function setStatus(text) { if (elStatus) elStatus.textContent = text; }
 
@@ -123,6 +131,11 @@ function syncControlsToActiveReel() {
   valFb.textContent = `${Math.round(r.feedback * 100)}%`;
   rngGain.value = String(r.gain);
   valGain.textContent = `${Math.round(r.gain * 100)}%`;
+  const pan = r.pan ?? 0;
+  if (rngPan && valPan) {
+    rngPan.value = String(pan);
+    valPan.textContent = Math.abs(pan) < 0.05 ? 'C' : pan < 0 ? `L${Math.round(-pan * 100)}` : `R${Math.round(pan * 100)}`;
+  }
   rngDrift.value = String(r.drift ?? 1);
   valDrift.textContent = `${(r.drift ?? 1).toFixed(2)}x`;
   rngSat.value = String(state.saturation);
@@ -137,6 +150,14 @@ function syncControlsToActiveReel() {
   btnSolo.setAttribute('aria-pressed', String(r.solo));
   btnReverse.classList.toggle('is-active', r.speed < 0);
   btnReverse.setAttribute('aria-pressed', String(r.speed < 0));
+  if (btnFreeze) {
+    btnFreeze.classList.toggle('is-active', state.freeze);
+    btnFreeze.setAttribute('aria-pressed', String(state.freeze));
+  }
+  if (rngCascade && valCascade) {
+    rngCascade.value = String(state.cascade);
+    valCascade.textContent = `${Math.round(state.cascade * 100)}%`;
+  }
 }
 
 function pushAllStateToWorklet() {
@@ -148,6 +169,8 @@ function pushAllStateToWorklet() {
     type: 'setGlobal',
     activeReel: state.activeReel,
     overdub: state.overdub,
+    freeze: state.freeze,
+    cascade: state.cascade,
     saturation: state.saturation,
     wear: state.wear,
     hysteresis: 0.1 + state.wear * 0.55,
@@ -336,6 +359,24 @@ btnOverdub.addEventListener('click', async () => {
   setStatus(state.overdub ? `Overdub R${state.activeReel + 1}` : 'Ativo');
 });
 
+btnFreeze?.addEventListener('click', async () => {
+  await ensureAudio();
+  state.freeze = !state.freeze;
+  btnFreeze.classList.toggle('is-active', state.freeze);
+  btnFreeze.setAttribute('aria-pressed', String(state.freeze));
+  workletNode.port.postMessage({ type: 'setGlobal', freeze: state.freeze });
+  setStatus(state.freeze ? 'Freeze ativo (buffer protegido)' : 'Ativo');
+});
+
+btnSeed?.addEventListener('click', async () => {
+  await ensureAudio();
+  const r = state.reels[state.activeReel];
+  const seedNotes = [146.83, 220.0, 293.66, 329.63];
+  const buf = synthesizeDemoReelBuffer(r.lengthSec, seedNotes[state.activeReel], state.activeReel, audioCtx.sampleRate);
+  workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples: buf }, [buf.buffer]);
+  setStatus(`R${state.activeReel + 1} semeado`);
+});
+
 btnClearReel.addEventListener('click', () => {
   workletNode?.port.postMessage({ type: 'clearReel', reel: state.activeReel });
   setStatus(`R${state.activeReel + 1} limpo`);
@@ -442,6 +483,19 @@ rngGain.addEventListener('input', () => {
   workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, gain: v });
 });
 
+rngPan?.addEventListener('input', () => {
+  const v = Number(rngPan.value);
+  state.reels[state.activeReel].pan = v;
+  if (valPan) valPan.textContent = Math.abs(v) < 0.05 ? 'C' : v < 0 ? `L${Math.round(-v * 100)}` : `R${Math.round(v * 100)}`;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, pan: v });
+});
+
+rngCascade?.addEventListener('input', () => {
+  state.cascade = Number(rngCascade.value);
+  if (valCascade) valCascade.textContent = `${Math.round(state.cascade * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setGlobal', cascade: state.cascade });
+});
+
 rngDrift.addEventListener('input', () => {
   const v = Number(rngDrift.value);
   state.reels[state.activeReel].drift = v;
@@ -481,6 +535,13 @@ loadPresetFromHash();
 buildReelTabs();
 syncControlsToActiveReel();
 
+window.addEventListener('keydown', (ev) => {
+  if (ev.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName || '')) {
+    ev.preventDefault();
+    toggleAudio();
+  }
+});
+
 const renderer = new TapeCanvasRenderer(
   document.getElementById('primary-canvas'),
   () => state,
@@ -488,4 +549,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.3.0-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.5.0-beta standalone pronto.`);

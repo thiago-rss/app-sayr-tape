@@ -59,6 +59,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.activeReel = 0;
     this.overdub = false;
     this.freeze = false;
+    this.cascade = 0;
     this.saturation = 1.35;
     this.wear = 0.28;
     this.hysteresis = 0.25;
@@ -122,6 +123,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           this.overdub = msg.overdub;
         }
         if (typeof msg.freeze === 'boolean') this.freeze = msg.freeze;
+        if (typeof msg.cascade === 'number') this.cascade = Math.max(0, Math.min(0.65, msg.cascade));
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
         if (typeof msg.wear === 'number') this.wear = Math.max(0, Math.min(0.95, msg.wear));
         if (typeof msg.hysteresis === 'number') this.hysteresis = Math.max(0, Math.min(0.85, msg.hysteresis));
@@ -218,6 +220,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       const dry = inL ? 0.5 * (inL[i] + (inR ? inR[i] : inL[i])) : 0;
       let mixL = dry * this.inputMonitor;
       let mixR = dry * this.inputMonitor;
+      let prevReelOut = 0;
 
       for (let rIdx = 0; rIdx < NUM_REELS; rIdx++) {
         const reel = this.reels[rIdx];
@@ -239,6 +242,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac);
 
+        if (this.cascade > 0.001 && !this.freeze && prevReelOut !== 0) {
+          buf[i0] = softClipTanh(buf[i0] * (1 - this.cascade * 0.25) + prevReelOut * this.cascade * 0.35, this.saturation);
+        }
         if (this.overdub && !this.freeze && rIdx === this.activeReel) {
           const preEmph = dry - 0.35 * reel.preEmphPrev;
           reel.preEmphPrev = dry;
@@ -256,6 +262,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const audible = anySolo ? reel.solo : !reel.muted;
         const outSample = audible ? softClipTanh(readSample, this.saturation) * reel.gain : 0;
+        prevReelOut = outSample;
         reel.rmsAcc += outSample * outSample;
 
         const panAngle = (reel.pan * 0.5 + 0.5) * 1.57079632679;
