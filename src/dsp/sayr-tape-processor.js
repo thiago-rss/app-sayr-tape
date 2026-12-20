@@ -130,6 +130,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (typeof msg.wowDepth === 'number') this.wowDepth = Math.max(0, Math.min(0.02, msg.wowDepth));
         if (typeof msg.inputMonitor === 'number') this.inputMonitor = Math.max(0, Math.min(1, msg.inputMonitor));
         break;
+      case 'syncHeads': {
+        for (let i = 0; i < NUM_REELS; i++) this.reels[i].playhead = 0;
+        break;
+      }
       case 'clearReel': {
         const reel = this.reels[msg.reel ?? this.activeReel];
         if (reel) {

@@ -57,6 +57,7 @@ const btnSolo = document.getElementById('btn-solo');
 const btnReverse = document.getElementById('btn-reverse');
 const btnOverdub = document.getElementById('btn-overdub');
 const btnFreeze = document.getElementById('btn-freeze');
+const btnSyncHeads = document.getElementById('btn-sync-heads');
 const btnSeed = document.getElementById('btn-seed');
 const btnMic = document.getElementById('btn-mic');
 const btnClearReel = document.getElementById('btn-clear-reel');
@@ -377,6 +378,11 @@ btnSeed?.addEventListener('click', async () => {
   setStatus(`R${state.activeReel + 1} semeado`);
 });
 
+btnSyncHeads?.addEventListener('click', () => {
+  workletNode?.port.postMessage({ type: 'syncHeads' });
+  setStatus('4 cabeçotes alinhados em fase');
+});
+
 btnClearReel.addEventListener('click', () => {
   workletNode?.port.postMessage({ type: 'clearReel', reel: state.activeReel });
   setStatus(`R${state.activeReel + 1} limpo`);
@@ -536,10 +542,11 @@ buildReelTabs();
 syncControlsToActiveReel();
 
 window.addEventListener('keydown', (ev) => {
-  if (ev.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName || '')) {
-    ev.preventDefault();
-    toggleAudio();
-  }
+  if (/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName || '')) return;
+  if (ev.code === 'Space') { ev.preventDefault(); toggleAudio(); }
+  else if (['1', '2', '3', '4'].includes(ev.key)) selectReel(Number(ev.key) - 1);
+  else if (ev.key.toLowerCase() === 'f') btnFreeze?.click();
+  else if (ev.key.toLowerCase() === 'm') btnMute.click();
 });
 
 const renderer = new TapeCanvasRenderer(
@@ -549,4 +556,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.5.0-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.6.0-beta standalone pronto.`);
