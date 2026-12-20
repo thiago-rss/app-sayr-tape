@@ -1,0 +1,382 @@
+import { encodeWavArrayBufferFromChannels, triggerBlobDownload } from './core/wav-encoder.js';
+import { TapeCanvasRenderer } from './ui/tape-canvas.js';
+
+const APP_SLUG = 'sayr-tape';
+const MUSICAL_RATIOS = [-2, -1.5, -1, -0.75, -0.6667, -0.5, 0.5, 0.6667, 0.75, 1, 1.5, 2];
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('[SW] Registro falhou:', err);
+    });
+  });
+}
+
+const state = {
+  running: false,
+  activeReel: 0,
+  overdub: false,
+  micActive: false,
+  bouncing: false,
+  ratioLock: false,
+  saturation: 1.35,
+  wear: 0.28,
+  reels: [
+    { lengthSec: 3.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.65, muted: false },
+    { lengthSec: 5.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: -0.22, muted: false },
+    { lengthSec: 7.1, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.22, muted: false },
+    { lengthSec: 11.3, speed: 1.0, feedback: 0.88, gain: 0.78, pan: 0.65, muted: false }
+  ],
+  phases: [0, 0, 0, 0],
+  levels: [0, 0, 0, 0]
+};
+
+let audioCtx = null;
+let workletNode = null;
+let micStream = null;
+let micSource = null;
+
+const elStatus = document.getElementById('status-pill');
+const btnAudio = document.getElementById('btn-audio-toggle');
+const btnExport = document.getElementById('btn-export');
+const btnOverdub = document.getElementById('btn-overdub');
+const btnMic = document.getElementById('btn-mic');
+const btnClearReel = document.getElementById('btn-clear-reel');
+const btnSharePreset = document.getElementById('btn-share-preset');
+const inpAudioFile = document.getElementById('inp-audio-file');
+const selPrimePreset = document.getElementById('sel-prime-preset');
+const chkRatioLock = document.getElementById('chk-ratio-lock');
+const reelTabs = document.getElementById('reel-tabs');
+const dropzone = document.getElementById('canvas-dropzone');
+
+const rngLen = document.getElementById('rng-len');
+const rngSpeed = document.getElementById('rng-speed');
+const rngFb = document.getElementById('rng-fb');
+const rngGain = document.getElementById('rng-gain');
+const rngSat = document.getElementById('rng-sat');
+const rngWear = document.getElementById('rng-wear');
+
+const valLen = document.getElementById('val-len');
+const valSpeed = document.getElementById('val-speed');
+const valFb = document.getElementById('val-fb');
+const valGain = document.getElementById('val-gain');
+const valSat = document.getElementById('val-sat');
+const valWear = document.getElementById('val-wear');
+
+function setStatus(text) {
+  if (elStatus) elStatus.textContent = text;
+}
+
+function snapToMusicalRatio(v) {
+  let best = MUSICAL_RATIOS[0];
+  let bestDist = Infinity;
+  for (const r of MUSICAL_RATIOS) {
+    const d = Math.abs(v - r);
+    if (d < bestDist) {
+      bestDist = d;
+      best = r;
+    }
+  }
+  return best;
+}
+
+function buildReelTabs() {
+  reelTabs.replaceChildren();
+  for (let i = 0; i < 4; i++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = `R${i + 1}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(state.activeReel === i));
+    if (state.activeReel === i) btn.classList.add('is-active');
+    btn.addEventListener('click', () => selectReel(i));
+    reelTabs.appendChild(btn);
+  }
+}
+
+function selectReel(idx) {
+  state.activeReel = idx;
+  workletNode?.port.postMessage({ type: 'setGlobal', activeReel: idx });
+  buildReelTabs();
+  syncControlsToActiveReel();
+}
+
+function syncControlsToActiveReel() {
+  const r = state.reels[state.activeReel];
+  rngLen.value = String(r.lengthSec);
+  valLen.textContent = r.lengthSec.toFixed(1);
+  rngSpeed.value = String(r.speed);
+  valSpeed.textContent = `${r.speed.toFixed(2)}x`;
+  rngFb.value = String(r.feedback);
+  valFb.textContent = `${Math.round(r.feedback * 100)}%`;
+  rngGain.value = String(r.gain);
+  valGain.textContent = `${Math.round(r.gain * 100)}%`;
+  rngSat.value = String(state.saturation);
+  valSat.textContent = state.saturation.toFixed(2);
+  rngWear.value = String(state.wear);
+  valWear.textContent = `${Math.round(state.wear * 100)}%`;
+}
+
+function pushAllStateToWorklet() {
+  if (!workletNode) return;
+  state.reels.forEach((r, idx) => {
+    workletNode.port.postMessage({ type: 'setReelParam', reel: idx, ...r });
+  });
+  workletNode.port.postMessage({
+    type: 'setGlobal',
+    activeReel: state.activeReel,
+    overdub: state.overdub,
+    saturation: state.saturation,
+    wear: state.wear,
+    wowDepth: 0.001 + state.wear * 0.009
+  });
+}
+
+async function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new AudioContext({ latencyHint: 'interactive' });
+    await audioCtx.audioWorklet.addModule('./src/dsp/sayr-tape-processor.js');
+    workletNode = new AudioWorkletNode(audioCtx, 'sayr-tape-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2]
+    });
+    workletNode.port.onmessage = (ev) => {
+      const msg = ev.data;
+      if (msg?.type === 'telemetry') {
+        state.phases = msg.phases;
+        state.levels = msg.levels;
+        if (state.bouncing) setStatus(`Gravando ${msg.bounceSec.toFixed(1)}s`);
+      } else if (msg?.type === 'bounceComplete') {
+        const ab = encodeWavArrayBufferFromChannels([msg.left, msg.right], msg.sampleRate, {
+          bitDepth: 24,
+          normalize: true,
+          removeDcOffset: true
+        });
+        triggerBlobDownload(new Blob([ab], { type: 'audio/wav' }), 'sayr-tape-bounce.wav');
+        state.bouncing = false;
+        btnExport.textContent = 'Bounce WAV';
+        btnExport.classList.remove('is-recording');
+        setStatus('WAV exportado');
+      }
+    };
+    workletNode.connect(audioCtx.destination);
+    pushAllStateToWorklet();
+  }
+  if (audioCtx.state !== 'running') await audioCtx.resume();
+  state.running = true;
+  btnAudio.textContent = 'Pausar Áudio';
+  setStatus('Ativo');
+}
+
+async function toggleAudio() {
+  if (!audioCtx || audioCtx.state !== 'running') {
+    await ensureAudio();
+  } else {
+    await audioCtx.suspend();
+    state.running = false;
+    btnAudio.textContent = 'Retomar Áudio';
+    setStatus('Pausado');
+  }
+}
+
+async function toggleMic() {
+  await ensureAudio();
+  if (state.micActive) {
+    micSource?.disconnect();
+    micStream?.getTracks().forEach((t) => t.stop());
+    micStream = null;
+    micSource = null;
+    state.micActive = false;
+    btnMic.classList.remove('is-active');
+    btnMic.setAttribute('aria-pressed', 'false');
+    setStatus('Mic desligado');
+    return;
+  }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, autoGainControl: false, noiseSuppression: false }
+    });
+    micSource = audioCtx.createMediaStreamSource(micStream);
+    micSource.connect(workletNode);
+    state.micActive = true;
+    btnMic.classList.add('is-active');
+    btnMic.setAttribute('aria-pressed', 'true');
+    setStatus('Mic conectado');
+  } catch {
+    setStatus('Mic indisponível');
+  }
+}
+
+async function loadAudioFile(file) {
+  if (!file) return;
+  await ensureAudio();
+  const ab = await file.arrayBuffer();
+  const decoded = await audioCtx.decodeAudioData(ab);
+  const mono = new Float32Array(decoded.length);
+  const chCount = decoded.numberOfChannels;
+  for (let ch = 0; ch < chCount; ch++) {
+    const data = decoded.getChannelData(ch);
+    for (let i = 0; i < decoded.length; i++) mono[i] += data[i] / chCount;
+  }
+  const lenSec = Math.min(30, Math.max(0.5, decoded.duration));
+  state.reels[state.activeReel].lengthSec = Number(lenSec.toFixed(1));
+  syncControlsToActiveReel();
+  workletNode.port.postMessage(
+    { type: 'loadBuffer', reel: state.activeReel, samples: mono },
+    [mono.buffer]
+  );
+  setStatus(`Carregado em R${state.activeReel + 1}`);
+}
+
+function encodePresetHash() {
+  const payload = {
+    s: state.saturation,
+    w: state.wear,
+    r: state.reels.map((x) => [x.lengthSec, x.speed, x.feedback, x.gain])
+  };
+  const b64 = btoa(JSON.stringify(payload)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `#s=${b64}`;
+}
+
+function loadPresetFromHash() {
+  const hash = window.location.hash;
+  if (!hash.startsWith('#s=')) return;
+  try {
+    const raw = hash.slice(3).replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(atob(raw));
+    if (typeof parsed.s === 'number') state.saturation = parsed.s;
+    if (typeof parsed.w === 'number') state.wear = parsed.w;
+    if (Array.isArray(parsed.r) && parsed.r.length === 4) {
+      parsed.r.forEach((arr, i) => {
+        state.reels[i].lengthSec = Number(arr[0]) || state.reels[i].lengthSec;
+        state.reels[i].speed = Number(arr[1]) || 1;
+        state.reels[i].feedback = Number(arr[2]) ?? 0.88;
+        state.reels[i].gain = Number(arr[3]) ?? 0.78;
+      });
+    }
+  } catch {
+    // Ignora hash inválido
+  }
+}
+
+btnAudio.addEventListener('click', toggleAudio);
+btnMic.addEventListener('click', toggleMic);
+
+btnOverdub.addEventListener('click', async () => {
+  await ensureAudio();
+  state.overdub = !state.overdub;
+  btnOverdub.classList.toggle('is-recording', state.overdub);
+  btnOverdub.setAttribute('aria-pressed', String(state.overdub));
+  workletNode.port.postMessage({ type: 'setGlobal', overdub: state.overdub });
+  setStatus(state.overdub ? `Overdub R${state.activeReel + 1}` : 'Ativo');
+});
+
+btnClearReel.addEventListener('click', () => {
+  workletNode?.port.postMessage({ type: 'clearReel', reel: state.activeReel });
+  setStatus(`R${state.activeReel + 1} limpo`);
+});
+
+btnExport.addEventListener('click', async () => {
+  await ensureAudio();
+  if (!state.bouncing) {
+    state.bouncing = true;
+    btnExport.textContent = 'Parar & Salvar';
+    btnExport.classList.add('is-recording');
+    workletNode.port.postMessage({ type: 'startBounce' });
+  } else {
+    workletNode.port.postMessage({ type: 'stopBounce' });
+  }
+});
+
+btnSharePreset.addEventListener('click', async () => {
+  window.history.replaceState(null, '', encodePresetHash());
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    setStatus('Preset copiado');
+  } catch {
+    setStatus('Hash atualizado');
+  }
+});
+
+inpAudioFile.addEventListener('change', (ev) => {
+  const file = ev.target.files?.[0];
+  if (file) loadAudioFile(file);
+  inpAudioFile.value = '';
+});
+
+dropzone.addEventListener('dragover', (ev) => { ev.preventDefault(); dropzone.classList.add('is-dragover'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+dropzone.addEventListener('drop', (ev) => {
+  ev.preventDefault();
+  dropzone.classList.remove('is-dragover');
+  const file = ev.dataTransfer?.files?.[0];
+  if (file) loadAudioFile(file);
+});
+
+rngLen.addEventListener('input', () => {
+  const v = Number(rngLen.value);
+  state.reels[state.activeReel].lengthSec = v;
+  valLen.textContent = v.toFixed(1);
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, lengthSec: v });
+});
+
+rngSpeed.addEventListener('input', () => {
+  let v = Number(rngSpeed.value);
+  if (state.ratioLock) v = snapToMusicalRatio(v);
+  state.reels[state.activeReel].speed = v;
+  rngSpeed.value = String(v);
+  valSpeed.textContent = `${v.toFixed(2)}x`;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, speed: v });
+});
+
+rngFb.addEventListener('input', () => {
+  const v = Number(rngFb.value);
+  state.reels[state.activeReel].feedback = v;
+  valFb.textContent = `${Math.round(v * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, feedback: v });
+});
+
+rngGain.addEventListener('input', () => {
+  const v = Number(rngGain.value);
+  state.reels[state.activeReel].gain = v;
+  valGain.textContent = `${Math.round(v * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, gain: v });
+});
+
+rngSat.addEventListener('input', () => {
+  state.saturation = Number(rngSat.value);
+  valSat.textContent = state.saturation.toFixed(2);
+  workletNode?.port.postMessage({ type: 'setGlobal', saturation: state.saturation });
+});
+
+rngWear.addEventListener('input', () => {
+  state.wear = Number(rngWear.value);
+  valWear.textContent = `${Math.round(state.wear * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setGlobal', wear: state.wear, wowDepth: 0.001 + state.wear * 0.009 });
+});
+
+selPrimePreset.addEventListener('change', () => {
+  const nums = selPrimePreset.value.split(',').map(Number);
+  nums.forEach((len, idx) => {
+    state.reels[idx].lengthSec = len;
+    workletNode?.port.postMessage({ type: 'setReelParam', reel: idx, lengthSec: len });
+  });
+  syncControlsToActiveReel();
+  setStatus('Razões primas aplicadas');
+});
+
+chkRatioLock.addEventListener('change', () => { state.ratioLock = chkRatioLock.checked; });
+
+loadPresetFromHash();
+buildReelTabs();
+syncControlsToActiveReel();
+
+const renderer = new TapeCanvasRenderer(
+  document.getElementById('primary-canvas'),
+  () => state,
+  (idx) => selectReel(idx)
+);
+renderer.start();
+
+console.info(`[${APP_SLUG}] standalone pronto.`);

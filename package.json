@@ -1,0 +1,12 @@
+{
+  "name": "app-sayr-tape",
+  "version": "0.1.0-mvp",
+  "private": true,
+  "type": "module",
+  "description": "Sayr Tape — Laboratório standalone de fitas assíncronas e micro-loops em AudioWorklet",
+  "scripts": {
+    "test": "node --test scripts/test.mjs",
+    "gate": "node scripts/verify-gate.mjs",
+    "verify": "npm test && npm run gate"
+  }
+}

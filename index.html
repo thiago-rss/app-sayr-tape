@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  <title>Sayr Tape — Fitas Assíncronas</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <header class="app-header" data-sayr-header>
+    <div class="brand">
+      <span class="app-title">Sayr Tape</span>
+      <span id="status-pill" class="status-pill">Pronto</span>
+    </div>
+    <div class="header-actions">
+      <button id="btn-audio-toggle" type="button">Iniciar Áudio</button>
+      <button id="btn-export" type="button">Bounce WAV</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <div id="canvas-dropzone" class="canvas-wrap">
+      <canvas id="primary-canvas" aria-label="4 rolos de fita assíncronos"></canvas>
+      <div class="drop-hint">Arraste um arquivo .wav/.mp3 aqui ou toque em um rolo</div>
+    </div>
+
+    <section id="controls-panel" class="controls-panel" aria-label="Controles de fita">
+      <div class="toolbar-row">
+        <div id="reel-tabs" class="chip-group" role="tablist" aria-label="Selecionar rolo"></div>
+        <button id="btn-overdub" type="button" class="toggle-btn" aria-pressed="false">Sound-on-Sound</button>
+        <button id="btn-mic" type="button" class="toggle-btn" aria-pressed="false">Microfone</button>
+        <label class="file-btn">
+          Carregar Áudio
+          <input id="inp-audio-file" type="file" accept="audio/*,.wav,.mp3" hidden />
+        </label>
+        <button id="btn-clear-reel" type="button">Limpar Rolo</button>
+      </div>
+
+      <div class="controls-grid">
+        <label class="ctrl">
+          <span>Duração (s): <strong id="val-len">3.1</strong></span>
+          <input id="rng-len" type="range" min="0.5" max="30" step="0.1" value="3.1" />
+        </label>
+        <label class="ctrl">
+          <span>Varispeed: <strong id="val-speed">1.00x</strong></span>
+          <input id="rng-speed" type="range" min="-2" max="2" step="0.01" value="1" />
+        </label>
+        <label class="ctrl">
+          <span>Feedback: <strong id="val-fb">88%</strong></span>
+          <input id="rng-fb" type="range" min="0" max="0.98" step="0.01" value="0.88" />
+        </label>
+        <label class="ctrl">
+          <span>Ganho: <strong id="val-gain">78%</strong></span>
+          <input id="rng-gain" type="range" min="0" max="1.2" step="0.01" value="0.78" />
+        </label>
+        <label class="ctrl">
+          <span>Saturação: <strong id="val-sat">1.35</strong></span>
+          <input id="rng-sat" type="range" min="0.5" max="3.5" step="0.05" value="1.35" />
+        </label>
+        <label class="ctrl">
+          <span>Desgaste / Wow: <strong id="val-wear">28%</strong></span>
+          <input id="rng-wear" type="range" min="0" max="0.9" step="0.01" value="0.28" />
+        </label>
+      </div>
+
+      <div class="toolbar-row secondary-row">
+        <label class="inline-select">
+          <span>Razões Primas</span>
+          <select id="sel-prime-preset">
+            <option value="3.1,5.3,7.1,11.3">Primos Clássicos (3.1 · 5.3 · 7.1 · 11.3s)</option>
+            <option value="2.3,3.7,5.9,8.3">Micro-Loops (2.3 · 3.7 · 5.9 · 8.3s)</option>
+            <option value="4.1,6.7,10.1,13.7">Deriva Longa (4.1 · 6.7 · 10.1 · 13.7s)</option>
+          </select>
+        </label>
+        <label class="inline-check">
+          <input id="chk-ratio-lock" type="checkbox" />
+          <span>Travar Varispeed em Razões Musicais</span>
+        </label>
+        <button id="btn-share-preset" type="button">Copiar Preset (#s=)</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
