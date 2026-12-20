@@ -1,167 +1,178 @@
-<!doctype html>
-<html lang="pt-BR" data-sayr-theme="damascus_oud" data-shape="fluid" data-color-scheme="dark" data-motif="sadaf_octagram" data-material="wood">
+<!DOCTYPE html>
+<html lang="pt-BR">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#110e0b" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';" />
-  <title>Sayr Tape — Fitas Assíncronas · Sayr Audio Labs</title>
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./src/styles.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self';" />
+  <title>Sayr Tape — Astrolábio Onírico de Fita</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body data-app-slug="sayr-tape">
-  <div class="sayr-mist" aria-hidden="true"></div>
-
-  <header class="app-header" data-sayr-header>
-    <div class="brand">
-      <svg class="brand-rosette" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg>
-      <div class="brand-meta">
-        <span class="brand-kicker">Sayr Audio Labs</span>
-        <span class="app-title">Sayr Tape</span>
-      </div>
-      <span id="status-pill" class="status-pill">Pronto</span>
-      <div class="vu-track" aria-label="Medidor de pico VU"><div id="vu-fill" class="vu-fill"></div></div>
-    </div>
-    <div class="header-actions">
-      <button id="btn-audio-toggle" type="button" class="is-primary">Iniciar Áudio</button>
-      <button id="btn-tape-stop" type="button" aria-pressed="false" title="Freio físico de fita (Tape Stop)">Tape Stop</button>
-      <button id="btn-export" type="button" title="Gravar mixagem estéreo em WAV">Bounce WAV</button>
-      <button id="btn-stage-focus" type="button" class="icon-btn" aria-pressed="false" title="Modo Foco / Zen (F)"></button>
-      <button id="btn-help-modal" type="button" class="icon-btn" title="Guia Rápido &amp; Atalhos (?)"></button>
-      <button id="btn-appearance" type="button" class="icon-btn" aria-expanded="false" aria-controls="appearance-popover" title="Galeria Visual · 16 Temas (T)"></button>
-      <button id="btn-more-menu" type="button" class="icon-btn" aria-expanded="false" aria-controls="more-menu-popover" title="Menu do Estúdio"></button>
-      <div id="appearance-popover" class="appearance-popover" hidden></div>
-      <div id="more-menu-popover" class="more-menu-popover" hidden></div>
-    </div>
-  </header>
-
-  <section id="atelier-welcome-strip" class="atelier-welcome-strip" aria-label="Experimente em 1 clique">
-    <div class="welcome-copy">
-      <span class="welcome-kicker">4 Rolos de Fita Assíncronos</span>
-      <span class="welcome-text">Crie paisagens polirrítmicas com varispeed, reverso e micro-loops — escolha uma receita ou solte arquivos WAV no palco:</span>
-    </div>
-    <div class="welcome-recipes">
-      <button type="button" class="recipe-chip" data-quick-demo="polyrhythm-primes">▶ Polirritmia Prima</button>
-      <button type="button" class="recipe-chip" data-quick-demo="harmonic-varispeed">▶ Oitavas &amp; Reverso</button>
-      <button type="button" class="recipe-chip" data-quick-demo="lofi-drift">▶ Fita Desgastada</button>
-      <button id="btn-dismiss-welcome" type="button" class="welcome-close" title="Ocultar faixa de receitas" aria-label="Ocultar faixa de receitas">×</button>
-    </div>
-  </section>
-
-  <main class="stage">
-    <div id="canvas-dropzone" class="stage-shell canvas-wrap">
-      <canvas id="primary-canvas" aria-label="4 rolos de fita assíncronos"></canvas>
-      <div class="stage-hud-footer">
-        <span class="stage-gesture-hint">Arraste um anel para scrub · Duplo clique: Mute · Arraste .wav/.mp3 direto no palco</span>
-        <button id="btn-deck-collapse" type="button" class="stage-collapse-btn">▾ Ocultar Controles</button>
-      </div>
-    </div>
-
-    <section id="controls-panel" class="controls-panel" aria-label="Mixer de 4 Fitas e Controles">
-      <div class="deck-head">
-        <div class="deck-tabs" role="tablist" aria-label="Compartimentos do estúdio">
-          <button type="button" class="deck-tab is-active" role="tab" aria-selected="true" data-deck-tab="tape">1. Mixer 4 Fitas</button>
-          <button type="button" class="deck-tab" role="tab" aria-selected="false" data-deck-tab="character">2. Caráter Analógico</button>
-          <button type="button" class="deck-tab" role="tab" aria-selected="false" data-deck-tab="io">3. Amostras &amp; Bounce</button>
+  <div class="app-shell">
+    <header class="atelier-topbar" data-sayr-header>
+      <div class="brand-cluster">
+        <span id="brand-rosette" class="brand-rosette"></span>
+        <div class="brand-titles">
+          <span class="brand-kicker">SAYR STUDIO · DREAM MATTER</span>
+          <span class="brand-name">Sayr Tape</span>
         </div>
-        <div class="deck-quick-group">
-          <select id="sel-demo-preset" aria-label="Presets de demonstração">
-            <option value="">Receitas Demo…</option>
-            <option value="polyrhythm-primes">Polirritmia Prima (Fitas Sintéticas)</option>
-            <option value="harmonic-varispeed">Oitavas &amp; Reverso (Varispeed)</option>
-            <option value="lofi-drift">Fita Desgastada (Histerese &amp; Drift)</option>
-          </select>
-          <select id="sel-sample-wav" aria-label="Amostras WAV de teste">
-            <option value="">Amostras .WAV…</option>
-            <option value="all">Carregar 3 Amostras (R1–R3)</option>
-            <option value="oud-phrase-d.wav">WAV: Frase de Corda (Ré)</option>
-            <option value="harmonic-chime.wav">WAV: Sinos Harmônicos</option>
-            <option value="perc-pulse-78.wav">WAV: Pulso Percussivo 7/8</option>
-          </select>
-        </div>
+        <span id="status-pill" class="status-pill">Astrolábio Pronto</span>
       </div>
+      <div class="transport-cluster">
+        <div class="vu-meter" aria-label="Nível de saída"><div id="vu-fill" class="vu-fill"></div></div>
+        <button id="btn-audio-toggle" type="button" class="btn-primary">▶ Reproduzir</button>
+        <button id="btn-tape-stop" type="button" class="btn-sigil">■ Parar Fita</button>
+        <button id="btn-export" type="button" class="btn-sigil">Bounce WAV</button>
+      </div>
+      
+      <div class="utility-cluster">
+        <button id="btn-stage-focus" type="button" class="icon-btn" title="Modo Foco (F)" aria-label="Modo Foco"><svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
+        <button id="btn-help-modal" type="button" class="icon-btn" title="Guia Rápido (?)" aria-label="Guia Rápido"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 2-2.5 2-2.5 4"/><circle cx="12" cy="17.2" r="0.6" fill="currentColor"/></svg></button>
+        <button id="btn-appearance" type="button" class="icon-btn" title="Galeria Visual · 16 Temas (T)" aria-label="Galeria Visual"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.2" fill="currentColor"/><circle cx="15" cy="10" r="1.2" fill="currentColor"/><circle cx="12" cy="15.5" r="1.2" fill="currentColor"/></svg></button>
+        <button id="btn-more-menu" type="button" class="icon-btn" title="Menu Unificado" aria-label="Menu Unificado"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="18" cy="12" r="1.5" fill="currentColor"/></svg></button>
+      </div>
+    </header>
 
-      <div class="deck-panel" data-deck-panel="tape">
-        <div id="reel-mixer-grid" class="reel-mixer-grid" aria-label="Mixer simultâneo dos 4 rolos"></div>
+    <main id="controls-panel" class="dream-workspace spatial-tape">
+      <!-- LEFT ORBITAL WING -->
+      <aside class="tape-wing">
+        <section class="dream-pod">
+          <div class="pod-title"><span>Órbitas 1–4</span><span>Fonte</span></div>
+          <div id="reel-tabs" class="chip-group" role="tablist" aria-label="Selecionar rolo"></div>
+          <div class="row-wrap">
+            <select id="sel-demo-preset" aria-label="Presets de demonstração">
+              <option value="">Receitas Oníricas…</option>
+              <option value="polyrhythm-primes">Polirritmia Prima (Fitas Sintéticas)</option>
+              <option value="harmonic-varispeed">Oitavas &amp; Reverso (Varispeed)</option>
+              <option value="lofi-drift">Fita Desgastada (Histerese &amp; Drift)</option>
+            </select>
+            <select id="sel-sample-wav" aria-label="Amostras WAV de teste">
+              <option value="">Amostras .WAV…</option>
+              <option value="all">Carregar 3 Amostras (R1–R3)</option>
+              <option value="oud-phrase-d.wav">WAV: Frase de Corda (Ré)</option>
+              <option value="harmonic-chime.wav">WAV: Sinos Harmônicos</option>
+              <option value="perc-pulse-78.wav">WAV: Pulso Percussivo 7/8</option>
+            </select>
+          </div>
+          <div class="row-wrap">
+            <button id="btn-mic" type="button">● Mic</button>
+            <button id="btn-overdub" type="button">◎ Overdub</button>
+          </div>
+        </section>
 
-        <div class="toolbar-row">
-          <div class="cluster">
-            <span class="cluster-lbl">Rolo Ativo</span>
-            <div id="reel-tabs" class="chip-group" role="tablist" aria-label="Selecionar rolo"></div>
+        <section class="orbital-arc orbital-arc-left" aria-label="Dials orbitais da fita ativa">
+          <div class="orbital-pair arc-slot-1">
+            <label class="dream-knob" data-label="Velocidade"><strong id="val-speed">1.00×</strong><input id="rng-speed" type="range" min="-2" max="2" step="0.01" value="1" /><span class="knob-label">Velocidade</span></label>
+            <label class="dream-knob is-mini" data-label="Loop In"><strong id="val-loop-in">0%</strong><input id="rng-loop-in" type="range" min="0" max="0.9" step="0.01" value="0" /><span class="knob-label">Início</span></label>
           </div>
-          <div class="cluster">
-            <span class="cluster-lbl">Transporte</span>
-            <button id="btn-mute" type="button" class="toggle-btn" aria-pressed="false">Mute</button>
-            <button id="btn-solo" type="button" class="toggle-btn" aria-pressed="false">Solo</button>
-            <button id="btn-reverse" type="button" class="toggle-btn" aria-pressed="false">Reverso</button>
-            <button id="btn-freeze" type="button" class="toggle-btn" aria-pressed="false">Freeze</button>
-            <button id="btn-overdub" type="button" class="toggle-btn" aria-pressed="false">Sound-on-Sound</button>
+          <div class="orbital-pair arc-slot-2">
+            <label class="dream-knob" data-label="Comprimento"><strong id="val-len">3.1s</strong><input id="rng-len" type="range" min="0.5" max="30" step="0.1" value="3.1" /><span class="knob-label">Órbita (s)</span></label>
           </div>
-          <div class="cluster">
-            <span class="cluster-lbl">Ações</span>
-            <button id="btn-sync-heads" type="button" title="Realinhar todos os 4 cabeçotes em fase">Alinhar Fase</button>
-            <button id="btn-seed" type="button">Semear Rolo</button>
-            <button id="btn-reset-mix" type="button">Resetar Mix</button>
+          <div class="orbital-pair arc-slot-3">
+            <label class="dream-knob" data-label="Ganho"><strong id="val-gain">78%</strong><input id="rng-gain" type="range" min="0" max="1.2" step="0.01" value="0.78" /><span class="knob-label">Ganho</span></label>
+          </div>
+          <div class="orbital-pair arc-slot-4">
+            <label class="dream-knob" data-label="Pan"><strong id="val-pan">-65%</strong><input id="rng-pan" type="range" min="-1" max="1" step="0.05" value="-0.65" /><span class="knob-label">Espaço Pan</span></label>
+            <label class="dream-knob is-mini" data-label="Loop Out"><strong id="val-loop-out">100%</strong><input id="rng-loop-out" type="range" min="0.1" max="1" step="0.01" value="1" /><span class="knob-label">Fim</span></label>
+          </div>
+        </section>
+
+        <section class="dream-pod">
+          <div class="pod-title"><span>Razões Primas</span></div>
+          <select id="sel-prime-preset" aria-label="Razões primas">
+            <option value="3.1,5.3,7.1,11.3">Primos Clássicos (3.1 · 5.3 · 7.1 · 11.3s)</option>
+            <option value="2.3,3.7,5.9,8.3">Micro-Loops (2.3 · 3.7 · 5.9 · 8.3s)</option>
+            <option value="4.1,6.7,10.1,13.7">Deriva Longa (4.1 · 6.7 · 10.1 · 13.7s)</option>
+          </select>
+          <div class="row-wrap">
+            <label class="chk-pill"><input id="chk-ratio-lock" type="checkbox" /> Ratio Lock</label>
+            <button id="btn-seed" type="button">✦ Semente</button>
             <button id="btn-clear-reel" type="button">Limpar</button>
+            <button id="btn-reset-mix" type="button">Reset</button>
           </div>
+        </section>
+      </aside>
+
+      <!-- CENTER ASTROLABE STAGE -->
+      <section class="stage-core">
+        <div class="recipe-hud" aria-label="Receitas em 1 clique">
+          <span class="recipe-hud-tag">✦ Receitas</span>
+          <button type="button" class="recipe-chip" data-quick-demo="polyrhythm-primes">Polirritmia Prima</button>
+          <button type="button" class="recipe-chip" data-quick-demo="harmonic-varispeed">Oitavas &amp; Reverso</button>
+          <button type="button" class="recipe-chip" data-quick-demo="lofi-drift">Deriva &amp; Desgaste</button>
         </div>
 
-        <div class="controls-grid">
-          <label class="ctrl"><span>Loop In <strong id="val-loop-in">0%</strong></span><input id="rng-loop-in" type="range" min="0" max="0.9" step="0.01" value="0" /></label>
-          <label class="ctrl"><span>Loop Out <strong id="val-loop-out">100%</strong></span><input id="rng-loop-out" type="range" min="0.1" max="1" step="0.01" value="1" /></label>
-          <label class="ctrl"><span>Duração (s) <strong id="val-len">3.1</strong></span><input id="rng-len" type="range" min="0.5" max="30" step="0.1" value="3.1" /></label>
-          <label class="ctrl"><span>Varispeed <strong id="val-speed">1.00x</strong></span><input id="rng-speed" type="range" min="-2" max="2" step="0.01" value="1" /></label>
-          <label class="ctrl"><span>Pan Estéreo <strong id="val-pan">-65%</strong></span><input id="rng-pan" type="range" min="-1" max="1" step="0.05" value="-0.65" /></label>
-          <label class="ctrl"><span>Ganho <strong id="val-gain">78%</strong></span><input id="rng-gain" type="range" min="0" max="1.2" step="0.01" value="0.78" /></label>
+        <div id="canvas-dropzone" class="tape-stage-wrap">
+          <div class="arcane-reticle" aria-hidden="true"></div>
+          <canvas id="primary-canvas" aria-label="Astrolábio circular de 4 fitas"></canvas>
         </div>
-      </div>
 
-      <div class="deck-panel" data-deck-panel="character" hidden>
-        <div class="controls-grid">
-          <label class="ctrl"><span>Feedback Echo <strong id="val-fb">88%</strong></span><input id="rng-fb" type="range" min="0" max="0.98" step="0.01" value="0.88" /></label>
-          <label class="ctrl"><span>Drift <strong id="val-drift">1.00x</strong></span><input id="rng-drift" type="range" min="0" max="2" step="0.05" value="1" /></label>
-          <label class="ctrl"><span>Saturação <strong id="val-sat">1.35</strong></span><input id="rng-sat" type="range" min="0.5" max="3.5" step="0.05" value="1.35" /></label>
-          <label class="ctrl"><span>Desgaste (LPF) <strong id="val-wear">28%</strong></span><input id="rng-wear" type="range" min="0" max="0.9" step="0.01" value="0.28" /></label>
-          <label class="ctrl"><span>Cascata R→R <strong id="val-cascade">0%</strong></span><input id="rng-cascade" type="range" min="0" max="0.65" step="0.01" value="0" /></label>
-          <label class="ctrl"><span>Tone (LPF) <strong id="val-tone">14.0 kHz</strong></span><input id="rng-tone" type="range" min="800" max="16000" step="100" value="14000" /></label>
+        <div class="tape-bottom-dock">
+          <div id="reel-mixer-grid" class="reel-mixer-grid" aria-label="Mixer simultâneo dos 4 rolos"></div>
         </div>
-      </div>
+      </section>
 
-      <div class="deck-panel" data-deck-panel="io" hidden>
-        <div class="toolbar-row">
-          <div class="cluster">
-            <span class="cluster-lbl">Captura</span>
-            <button id="btn-mic" type="button" class="toggle-btn" aria-pressed="false">Microfone</button>
-            <label class="file-btn">Carregar Áudio<input id="inp-audio-file" type="file" accept="audio/*,.wav,.mp3" hidden /></label>
+      <!-- RIGHT ORBITAL WING -->
+      <aside class="tape-wing">
+        <section class="dream-pod">
+          <div class="pod-title"><span>Rituais da Fita</span></div>
+          <div class="chip-group">
+            <button id="btn-mute" type="button">Mute</button>
+            <button id="btn-solo" type="button">Solo</button>
+            <button id="btn-reverse" type="button">⇄ Reverso</button>
+            <button id="btn-freeze" type="button">❄ Freeze</button>
+            <button id="btn-sync-heads" type="button">◎ Sync</button>
           </div>
-          <div class="cluster">
-            <span class="cluster-lbl">Razões</span>
-            <select id="sel-prime-preset" aria-label="Razões primas">
-              <option value="3.1,5.3,7.1,11.3">Primos Clássicos (3.1 · 5.3 · 7.1 · 11.3s)</option>
-              <option value="2.3,3.7,5.9,8.3">Micro-Loops (2.3 · 3.7 · 5.9 · 8.3s)</option>
-              <option value="4.1,6.7,10.1,13.7">Deriva Longa (4.1 · 6.7 · 10.1 · 13.7s)</option>
-            </select>
-            <label class="inline-check"><input id="chk-ratio-lock" type="checkbox" /><span>Travar Razões</span></label>
-          </div>
-          <div class="cluster">
-            <span class="cluster-lbl">Exportação &amp; Pack</span>
-            <select id="sel-bounce-mode" aria-label="Modo de bounce">
-              <option value="manual">Bounce: Manual</option>
-              <option value="cycle">Bounce: 1 Ciclo</option>
-              <option value="10">Bounce: 10s</option>
-              <option value="20">Bounce: 20s</option>
-            </select>
-            <button id="btn-export-stems" type="button">Stems (4 WAV)</button>
-            <button id="btn-export-pack" type="button">Salvar .sayrpack</button>
-            <label class="file-btn">Abrir .sayrpack<input id="inp-sayrpack" type="file" accept=".sayrpack,.json" hidden /></label>
-            <button id="btn-share-preset" type="button">Copiar Preset (#s=)</button>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
+        </section>
 
-  <button id="btn-zen-exit" type="button" class="zen-exit-pill is-primary" hidden>Sair do Foco (Esc)</button>
-  <script type="module" src="./src/main.js"></script>
+        <section class="orbital-arc orbital-arc-right" aria-label="Dials orbitais de matéria analógica">
+          <div class="orbital-pair arc-slot-1">
+            <label class="dream-knob" data-label="Feedback"><strong id="val-fb">88%</strong><input id="rng-fb" type="range" min="0" max="0.98" step="0.01" value="0.88" /><span class="knob-label">Feedback</span></label>
+            <label class="dream-knob is-mini" data-label="Cascata"><strong id="val-cascade">0%</strong><input id="rng-cascade" type="range" min="0" max="0.65" step="0.01" value="0" /><span class="knob-label">Cascata</span></label>
+          </div>
+          <div class="orbital-pair arc-slot-2">
+            <label class="dream-knob" data-label="Saturação"><strong id="val-sat">1.35×</strong><input id="rng-sat" type="range" min="0.5" max="3.5" step="0.05" value="1.35" /><span class="knob-label">Saturação</span></label>
+          </div>
+          <div class="orbital-pair arc-slot-3">
+            <label class="dream-knob" data-label="Desgaste"><strong id="val-wear">28%</strong><input id="rng-wear" type="range" min="0" max="0.9" step="0.01" value="0.28" /><span class="knob-label">Desgaste</span></label>
+          </div>
+          <div class="orbital-pair arc-slot-4">
+            <label class="dream-knob" data-label="Drift"><strong id="val-drift">1.00×</strong><input id="rng-drift" type="range" min="0" max="2" step="0.05" value="1" /><span class="knob-label">Drift / Wow</span></label>
+            <label class="dream-knob is-mini" data-label="Tone"><strong id="val-tone">14kHz</strong><input id="rng-tone" type="range" min="800" max="16000" step="100" value="14000" /><span class="knob-label">Tom</span></label>
+          </div>
+        </section>
+
+        <section class="dream-pod">
+          <div class="pod-title"><span>Arquivo &amp; Bounce</span></div>
+          <button type="button" class="btn-sigil" data-drawer-toggle="drawer-tape-io">✦ Exportar, Stems &amp; Pack</button>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <aside id="drawer-tape-io" class="dream-drawer" hidden>
+    <div class="pop-head">
+      <span class="pop-title">✦ Bounce, Stems &amp; .sayrpack</span>
+      <button type="button" class="icon-btn-sm" data-drawer-close aria-label="Fechar">×</button>
+    </div>
+    <select id="sel-bounce-mode" aria-label="Modo de bounce">
+      <option value="manual">Bounce: Manual</option>
+      <option value="cycle">Bounce: 1 Ciclo</option>
+      <option value="10">Bounce: 10s</option>
+      <option value="20">Bounce: 20s</option>
+    </select>
+    <div class="row-wrap">
+      <label class="file-btn">Importar Áudio…<input id="inp-audio-file" type="file" accept="audio/*,.wav,.mp3" hidden /></label>
+      <button id="btn-export-stems" type="button">Exportar 4 Stems</button>
+      <button id="btn-export-pack" type="button">Salvar .sayrpack</button>
+      <label class="file-btn">Abrir .sayrpack<input id="inp-sayrpack" type="file" accept=".sayrpack,.json" hidden /></label>
+      <button id="btn-share-preset" type="button">Copiar Link Preset</button>
+    </div>
+  </aside>
+
+  <button id="btn-zen-exit" type="button" class="zen-exit-btn" hidden>Sair do Modo Foco (Esc)</button>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
