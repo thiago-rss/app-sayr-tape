@@ -91,6 +91,16 @@ export class TapeCanvasRenderer {
       ctx.lineWidth = isActive ? 2.5 : 1.25;
       ctx.stroke();
 
+      if (level > 0.03 && !reel.muted) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + level * 6, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = Math.min(0.32, level * 0.45);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
       const tailLen = (0.35 + level * 1.1) * (reel.speed < 0 ? -1 : 1);
       ctx.beginPath();
       ctx.arc(cx, cy, r, tailLen > 0 ? angle - tailLen : angle, tailLen > 0 ? angle : angle - tailLen);
@@ -112,10 +122,10 @@ export class TapeCanvasRenderer {
       ctx.fillText(`R${i + 1} · ${reel.lengthSec.toFixed(1)}s`, cx, cy - r - 6);
     }
 
-    ctx.fillStyle = state.overdub ? '#ff5f6d' : 'rgba(238,241,247,0.8)';
+    ctx.fillStyle = state.freeze ? '#5bc0be' : state.overdub ? '#ff5f6d' : 'rgba(238,241,247,0.8)';
     ctx.font = '600 11px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(state.overdub ? 'OVERDUB' : state.running ? `ROLO ${state.activeReel + 1}` : 'STANDBY', cx, cy);
+    ctx.fillText(state.freeze ? 'FREEZE' : state.overdub ? 'OVERDUB' : state.running ? `ROLO ${state.activeReel + 1}` : 'STANDBY', cx, cy);
   }
 }

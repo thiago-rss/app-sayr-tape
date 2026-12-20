@@ -58,6 +58,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
     this.activeReel = 0;
     this.overdub = false;
+    this.freeze = false;
     this.saturation = 1.35;
     this.wear = 0.28;
     this.hysteresis = 0.25;
@@ -120,6 +121,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           }
           this.overdub = msg.overdub;
         }
+        if (typeof msg.freeze === 'boolean') this.freeze = msg.freeze;
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
         if (typeof msg.wear === 'number') this.wear = Math.max(0, Math.min(0.95, msg.wear));
         if (typeof msg.hysteresis === 'number') this.hysteresis = Math.max(0, Math.min(0.85, msg.hysteresis));
@@ -237,7 +239,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac);
 
-        if (this.overdub && rIdx === this.activeReel) {
+        if (this.overdub && !this.freeze && rIdx === this.activeReel) {
           const preEmph = dry - 0.35 * reel.preEmphPrev;
           reel.preEmphPrev = dry;
           reel.lpState += lpAlpha * (readSample - reel.lpState);

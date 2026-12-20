@@ -39,6 +39,7 @@
         <button id="btn-mute" type="button" class="toggle-btn" aria-pressed="false">Mute</button>
         <button id="btn-solo" type="button" class="toggle-btn" aria-pressed="false">Solo</button>
         <button id="btn-reverse" type="button" class="toggle-btn" aria-pressed="false">Reverso</button>
+        <button id="btn-freeze" type="button" class="toggle-btn" aria-pressed="false">Freeze</button>
         <button id="btn-overdub" type="button" class="toggle-btn" aria-pressed="false">Sound-on-Sound</button>
         <button id="btn-mic" type="button" class="toggle-btn" aria-pressed="false">Microfone</button>
         <label class="file-btn">
@@ -56,6 +57,10 @@
         <label class="ctrl">
           <span>Varispeed: <strong id="val-speed">1.00x</strong></span>
           <input id="rng-speed" type="range" min="-2" max="2" step="0.01" value="1" />
+        </label>
+        <label class="ctrl">
+          <span>Pan Estéreo: <strong id="val-pan">-65%</strong></span>
+          <input id="rng-pan" type="range" min="-1" max="1" step="0.05" value="-0.65" />
         </label>
         <label class="ctrl">
           <span>Feedback: <strong id="val-fb">88%</strong></span>
