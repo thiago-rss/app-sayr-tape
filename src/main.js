@@ -43,6 +43,7 @@ let audioCtx = null;
 let workletNode = null;
 let micStream = null;
 let micSource = null;
+let hasAudioLoaded = false;
 
 const elStatus = document.getElementById('status-pill');
 const elVuFill = document.getElementById('vu-fill');
@@ -181,8 +182,10 @@ function pushAllStateToWorklet() {
 }
 
 async function ensureAudio() {
+  try {
   if (!audioCtx) {
-    audioCtx = new AudioContext({ latencyHint: 'interactive' });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AudioCtx({ latencyHint: 'interactive' });
     await audioCtx.audioWorklet.addModule('./src/dsp/sayr-tape-processor.js');
     workletNode = new AudioWorkletNode(audioCtx, 'sayr-tape-processor', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2]
@@ -219,7 +222,12 @@ async function ensureAudio() {
   if (audioCtx.state !== 'running') await audioCtx.resume();
   state.running = true;
   btnAudio.textContent = 'Pausar Áudio';
-  setStatus('Ativo');
+  setStatus(hasAudioLoaded ? 'Ativo' : 'Carregando fitas…');
+  } catch (err) {
+    console.error('[sayr-tape] Erro de áudio:', err);
+    setStatus('Erro de áudio: ' + (err?.message || 'ver console'));
+    throw err;
+  }
 }
 
 async function applyDemoPreset(presetId) {
@@ -237,12 +245,18 @@ async function applyDemoPreset(presetId) {
     const buf = synthesizeDemoReelBuffer(r.lengthSec, preset.notes[idx], idx, sr);
     workletNode.port.postMessage({ type: 'loadBuffer', reel: idx, samples: buf }, [buf.buffer]);
   });
+  hasAudioLoaded = true;
   setStatus(`Demo: ${presetId}`);
 }
 
 async function toggleAudio() {
-  if (!audioCtx || audioCtx.state !== 'running') await ensureAudio();
-  else {
+  if (!audioCtx || audioCtx.state !== 'running') {
+    await ensureAudio();
+    if (!hasAudioLoaded) {
+      await applyDemoPreset('polyrhythm-primes');
+      if (selDemoPreset) selDemoPreset.value = 'polyrhythm-primes';
+    }
+  } else {
     await audioCtx.suspend();
     state.running = false;
     btnAudio.textContent = 'Retomar Áudio';
@@ -291,6 +305,7 @@ async function loadBundledSample(filename, targetReel = state.activeReel) {
   const lenSec = Math.min(30, Math.max(0.5, decoded.duration));
   state.reels[targetReel].lengthSec = Number(lenSec.toFixed(1));
   syncControlsToActiveReel();
+  hasAudioLoaded = true;
   workletNode.port.postMessage({ type: 'loadBuffer', reel: targetReel, samples: mono }, [mono.buffer]);
 }
 
@@ -308,6 +323,7 @@ async function loadAudioFile(file) {
   const lenSec = Math.min(30, Math.max(0.5, decoded.duration));
   state.reels[state.activeReel].lengthSec = Number(lenSec.toFixed(1));
   syncControlsToActiveReel();
+  hasAudioLoaded = true;
   workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples: mono }, [mono.buffer]);
   setStatus(`Carregado em R${state.activeReel + 1}`);
 }
@@ -410,6 +426,7 @@ btnSeed?.addEventListener('click', async () => {
   const seedNotes = [146.83, 220.0, 293.66, 329.63];
   const buf = synthesizeDemoReelBuffer(r.lengthSec, seedNotes[state.activeReel], state.activeReel, audioCtx.sampleRate);
   workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples: buf }, [buf.buffer]);
+  hasAudioLoaded = true;
   setStatus(`R${state.activeReel + 1} semeado`);
 });
 
@@ -591,4 +608,4 @@ const renderer = new TapeCanvasRenderer(
 );
 renderer.start();
 
-console.info(`[${APP_SLUG}] v0.7.0-beta standalone pronto.`);
+console.info(`[${APP_SLUG}] v0.7.1-beta standalone pronto.`);

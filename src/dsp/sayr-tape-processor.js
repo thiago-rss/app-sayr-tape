@@ -145,7 +145,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       }
       case 'loadBuffer': {
         const reel = this.reels[msg.reel ?? this.activeReel];
-        if (reel && msg.samples instanceof Float32Array) {
+        if (reel && msg.samples && (ArrayBuffer.isView(msg.samples) || Array.isArray(msg.samples))) {
           reel.buffer.fill(0);
           const count = Math.min(this.maxSamples, msg.samples.length);
           reel.buffer.set(msg.samples.subarray(0, count), 0);
