@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'sayr-tape-';
-const CACHE_NAME = 'sayr-tape-v9';
+const CACHE_NAME = 'sayr-tape-v10';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const PRECACHE_URLS = [
   './assets/samples/perc-pulse-78.wav',
   './src/main.js',
   './src/styles.css',
+  './src/ui/sayr-shell.js',
   './src/core/wav-encoder.js',
   './src/core/ring-buffer-hermite.js',
   './src/dsp/sayr-tape-processor.js',

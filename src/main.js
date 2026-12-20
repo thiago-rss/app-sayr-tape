@@ -1,3 +1,4 @@
+import { initSayrShell } from './ui/sayr-shell.js';
 import { encodeWavArrayBufferFromChannels, triggerBlobDownload } from './core/wav-encoder.js';
 import {
   TAPE_DEMO_PRESETS,
@@ -665,3 +666,5 @@ const renderer = new TapeCanvasRenderer(
 renderer.start();
 
 console.info(`[${APP_SLUG}] v0.9.0-rc1 standalone pronto.`);
+
+initSayrShell();
