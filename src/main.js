@@ -23,6 +23,7 @@ if ('serviceWorker' in navigator) {
 const state = {
   running: false,
   activeReel: 0,
+  activeCount: 4,
   overdub: false,
   freeze: false,
   tapeStop: false,
@@ -37,10 +38,14 @@ const state = {
     { lengthSec: 3.1, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: -0.65, muted: false, solo: false },
     { lengthSec: 5.3, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: -0.22, muted: false, solo: false },
     { lengthSec: 7.1, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: 0.22, muted: false, solo: false },
-    { lengthSec: 11.3, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: 0.65, muted: false, solo: false }
+    { lengthSec: 11.3, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.88, gain: 0.78, drift: 1.0, pan: 0.65, muted: false, solo: false },
+    { lengthSec: 13.7, loopStart: 0, loopEnd: 1, speed: 1.0, feedback: 0.86, gain: 0.72, drift: 1.0, pan: -0.42, muted: false, solo: false },
+    { lengthSec: 17.3, loopStart: 0, loopEnd: 1, speed: 0.75, feedback: 0.85, gain: 0.68, drift: 1.1, pan: 0.42, muted: false, solo: false },
+    { lengthSec: 19.1, loopStart: 0, loopEnd: 1, speed: 1.5, feedback: 0.84, gain: 0.64, drift: 0.9, pan: -0.78, muted: false, solo: false },
+    { lengthSec: 23.3, loopStart: 0, loopEnd: 1, speed: -0.5, feedback: 0.84, gain: 0.62, drift: 1.2, pan: 0.78, muted: false, solo: false }
   ],
   wavePeaks: [null, null, null, null],
-  phases: [0, 0, 0, 0],
+  phases: [0, 0, 0, 0, 0, 0, 0, 0],
   levels: [0, 0, 0, 0]
 };
 
@@ -131,7 +136,7 @@ function drawMiniWaveforms() {
   const compare = (cs.getPropertyValue('--accent-compare') || '#7bb8de').trim();
   const muted = (cs.getPropertyValue('--text-muted') || '#bfb3a3').trim();
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < state.activeCount; i++) {
     const ref = stripRefs[i];
     if (!ref) continue;
     const cvs = ref.waveCanvas;
@@ -178,7 +183,7 @@ function buildMixerStrips() {
   reelMixerGrid.replaceChildren();
   stripRefs.length = 0;
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < state.activeCount; i++) {
     const r = state.reels[i];
     const strip = document.createElement('div');
     strip.className = 'reel-strip' + (state.activeReel === i ? ' is-active' : '');
@@ -274,7 +279,7 @@ function buildMixerStrips() {
 }
 
 function syncMixerStrips() {
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < state.activeCount; i++) {
     const ref = stripRefs[i];
     if (!ref) continue;
     const r = state.reels[i];
@@ -300,7 +305,7 @@ function snapToMusicalRatio(v) {
 
 function buildReelTabs() {
   reelTabs.replaceChildren();
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < state.activeCount; i++) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = `R${i + 1}`;
@@ -932,3 +937,31 @@ renderer.start();
 console.info(`[${APP_SLUG}] v1.0.0 standalone pronto.`);
 
 initSayrShell();
+
+// v1.3.0 Customizable Orbit Count (1–8)
+const btnOrbitDec = document.getElementById('btn-orbit-dec');
+const btnOrbitInc = document.getElementById('btn-orbit-inc');
+const valOrbitCount = document.getElementById('val-orbit-count');
+
+function setOrbitCount(nextCount) {
+  const clamped = Math.max(1, Math.min(8, nextCount));
+  if (clamped === state.activeCount) return;
+  state.activeCount = clamped;
+  if (state.activeReel >= state.activeCount) state.activeReel = state.activeCount - 1;
+  if (valOrbitCount) valOrbitCount.textContent = String(state.activeCount);
+  if (reelMixerGrid) {
+    reelMixerGrid.style.gridTemplateColumns = `repeat(${Math.min(4, state.activeCount)}, minmax(0, 1fr))`;
+  }
+  workletNode?.port.postMessage({ type: 'setGlobal', activeCount: state.activeCount, activeReel: state.activeReel });
+  if (typeof buildReelTabs === 'function') buildReelTabs();
+  if (typeof buildMixerStrips === 'function') {
+    stripRefs.length = 0;
+    reelMixerGrid.replaceChildren();
+    buildMixerStrips();
+  }
+  if (typeof syncMixerStrips === 'function') syncMixerStrips();
+  if (typeof syncControlsToActiveReel === 'function') syncControlsToActiveReel();
+  showToast(`${state.activeCount} órbita(s) ativa(s) no Astrolábio`);
+}
+btnOrbitDec?.addEventListener('click', () => setOrbitCount(state.activeCount - 1));
+btnOrbitInc?.addEventListener('click', () => setOrbitCount(state.activeCount + 1));

@@ -7,7 +7,7 @@
  */
 
 const MAX_SECONDS = 30;
-const NUM_REELS = 4;
+const NUM_REELS = 8;
 
 function hermite4(xm1, x0, x1, x2, t) {
   const c0 = x0;
@@ -32,10 +32,10 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.maxSamples = Math.floor(sampleRate * MAX_SECONDS);
     this.spliceSamples = Math.max(64, Math.floor(sampleRate * 0.02));
     this.reels = [];
-    const defaultLens = [3.1, 5.3, 7.1, 11.3];
-    const defaultPans = [-0.65, -0.22, 0.22, 0.65];
-    const wowRates = [0.23, 0.31, 0.19, 0.29];
-    const echoTimes = [0.18, 0.27, 0.34, 0.43];
+    const defaultLens = [3.1, 5.3, 7.1, 11.3, 13.7, 17.3, 19.1, 23.3];
+    const defaultPans = [-0.78, -0.52, -0.26, 0.0, 0.26, 0.52, 0.72, -0.15];
+    const wowRates = [0.23, 0.31, 0.19, 0.29, 0.17, 0.37, 0.21, 0.27];
+    const echoTimes = [0.18, 0.27, 0.34, 0.43, 0.51, 0.62, 0.24, 0.39];
 
     for (let i = 0; i < NUM_REELS; i++) {
       const echoLen = Math.max(128, Math.floor(echoTimes[i] * sampleRate));
@@ -66,6 +66,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     }
 
     this.activeReel = 0;
+    this.activeCount = 4;
     this.overdub = false;
     this.freeze = false;
     this.tapeStop = false;
@@ -152,8 +153,12 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         break;
       }
       case 'setGlobal':
+        if (typeof msg.activeCount === 'number') {
+          this.activeCount = Math.max(1, Math.min(NUM_REELS, Math.round(msg.activeCount)));
+          if (this.activeReel >= this.activeCount) this.activeReel = this.activeCount - 1;
+        }
         if (typeof msg.activeReel === 'number') {
-          this.activeReel = Math.max(0, Math.min(NUM_REELS - 1, msg.activeReel));
+          this.activeReel = Math.max(0, Math.min(this.activeCount - 1, msg.activeReel));
         }
         if (typeof msg.overdub === 'boolean') {
           if (this.overdub && !msg.overdub) {
@@ -206,7 +211,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         break;
       }
       case 'exportStems': {
-        const stems = this.reels.map((r) => r.buffer.slice(0, r.lengthSamples));
+        const stems = this.reels.slice(0, this.activeCount || 4).map((r) => r.buffer.slice(0, r.lengthSamples));
         this.port.postMessage(
           { type: 'stemsComplete', sampleRate, stems },
           stems.map((s) => s.buffer)
@@ -270,7 +275,8 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     const toneAlpha = this.toneHz >= 15500 ? 1.0 : Math.min(1.0, 1 - Math.exp((-2 * Math.PI * this.toneHz) / sampleRate));
     const hissLevel = this.wear * this.wear * 0.008;
     const twoPiOverSr = (2 * Math.PI) / sampleRate;
-    const anySolo = this.reels.some((r) => r.solo);
+    const activeCount = this.activeCount || 4;
+    const anySolo = this.reels.slice(0, activeCount).some((r) => r.solo);
     const motorTarget = this.tapeStop ? 0.0 : 1.0;
     const motorRate = this.tapeStop ? 1 / (sampleRate * 0.55) : 1 / (sampleRate * 0.25);
 
@@ -284,7 +290,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       let mixR = dry * this.inputMonitor;
       let prevReelOut = 0;
 
-      for (let rIdx = 0; rIdx < NUM_REELS; rIdx++) {
+      for (let rIdx = 0; rIdx < activeCount; rIdx++) {
         const reel = this.reels[rIdx];
         const len = reel.lengthSamples;
         const winStart = Math.floor(reel.loopStart * len);
@@ -375,7 +381,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       const denom = blockLen * this.telemetryInterval;
       const phases = [];
       const levels = [];
-      for (let r = 0; r < NUM_REELS; r++) {
+      for (let r = 0; r < activeCount; r++) {
         const reel = this.reels[r];
         phases.push(reel.playhead / reel.lengthSamples);
         levels.push(Math.sqrt(reel.rmsAcc / denom));
