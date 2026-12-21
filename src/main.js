@@ -1,6 +1,7 @@
 import { initSayrShell } from './ui/sayr-shell.js';
 import { encodeWavArrayBufferFromChannels, triggerBlobDownload } from './core/wav-encoder.js';
 import { MasterWavRecorder, SayrSyncBridge, mountStudioPerformanceBar } from './core/sayr-studio-bridge.js';
+import { Binaural3DStage, LiveAudioInput, exportSfzBundle, mountWave4SuiteBridge } from './core/sayr-wave4-engine.js';
 import {
   TAPE_DEMO_PRESETS,
   exportTapeSayrPack,
@@ -14,6 +15,10 @@ const MUSICAL_RATIOS = [-2, -1.5, -1, -0.75, -0.6667, -0.5, 0.5, 0.6667, 0.75, 1
 const syncBridge = new SayrSyncBridge(APP_SLUG);
 const syncChannel = syncBridge.channel;
 const masterRecorder = new MasterWavRecorder(APP_SLUG);
+const binauralStage = new Binaural3DStage();
+const liveInput = new LiveAudioInput();
+let liveCaptureRecorder = null;
+let lastExportedSamples = null;
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -448,12 +453,19 @@ async function ensureAudio() {
           drawMiniWaveforms();
           setStatus(`R${msg.reel + 1} recortado & permutado`);
         } else if (msg?.type === 'activeBufferExport') {
-          syncBridge.sendAudioTransfer('sayr-body', msg.samples, msg.sampleRate, `Sayr Tape R${msg.reel + 1}`);
-          setStatus(`R${msg.reel + 1} enviado ao Sayr Body`);
+          lastExportedSamples = { samples: new Float32Array(msg.samples), sampleRate: msg.sampleRate, reel: msg.reel };
+          if (window.__tapePendingSfz) {
+            window.__tapePendingSfz = false;
+            exportSfzBundle({ appSlug: APP_SLUG, presetName: selDemoPreset?.value || `reel-${msg.reel + 1}`, channels: [lastExportedSamples.samples, lastExportedSamples.samples], sampleRate: msg.sampleRate || 48000 });
+            setStatus(`SFZ + WAV + .sayrinst exportados (R${msg.reel + 1})`);
+          } else {
+            syncBridge.sendAudioTransfer('sayr-body', msg.samples, msg.sampleRate, `Sayr Tape R${msg.reel + 1}`);
+            setStatus(`R${msg.reel + 1} enviado ao Sayr Body`);
+          }
         }
       };
-      workletNode.connect(audioCtx.destination);
-      await masterRecorder.attach(audioCtx, workletNode);
+      const stageOut = binauralStage.attach(audioCtx, workletNode, audioCtx.destination);
+      await masterRecorder.attach(audioCtx, stageOut);
       pushAllStateToWorklet();
     }
     if (audioCtx.state !== 'running') await audioCtx.resume();
@@ -1111,5 +1123,85 @@ mountStudioPerformanceBar({
   onSendAudio: async () => {
     await ensureAudio();
     workletNode?.port.postMessage({ type: 'requestActiveBuffer', reel: state.activeReel });
+  }
+});
+
+
+// ── Onda 4: Live In (Oud/Mic → Rolo), Binaural 3D HRTF, SFZ/.sayrinst e Sync de Suite ──
+mountWave4SuiteBridge({
+  appSlug: APP_SLUG,
+  liveInLabel: '🎙 Gravar Mic→Rolo',
+  sfzLabel: '📦 SFZ/.sayrinst',
+  onToggleLiveIn: async (btn) => {
+    try {
+      await ensureAudio();
+      if (!liveInput.active) {
+        await liveInput.start(audioCtx);
+        if (!liveCaptureRecorder) liveCaptureRecorder = new MasterWavRecorder(APP_SLUG + '-mic');
+        await liveCaptureRecorder.attach(audioCtx, liveInput.gainNode);
+        liveCaptureRecorder.start();
+        btn.textContent = '■ Parar Mic→Rolo';
+        setStatus(`Captando Mic/Oud → R${state.activeReel + 1}…`);
+        return true;
+      }
+      const rec = await liveCaptureRecorder.stop(false);
+      liveInput.stop();
+      btn.textContent = '🎙 Gravar Mic→Rolo';
+      if (rec && rec.left && rec.left.length > 0) {
+        const samples = new Float32Array(rec.left.length);
+        for (let i = 0; i < rec.left.length; i++) samples[i] = (rec.left[i] + rec.right[i]) * 0.5;
+        const lenSec = Math.min(30, Math.max(0.5, samples.length / (rec.sampleRate || audioCtx.sampleRate)));
+        state.reels[state.activeReel].lengthSec = Number(lenSec.toFixed(1));
+        state.wavePeaks[state.activeReel] = extractWavePeaks(samples);
+        workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples }, [samples.buffer]);
+        hasAudioLoaded = true;
+        syncControlsToActiveReel();
+        drawMiniWaveforms();
+        setStatus(`Mic/Oud carregado em R${state.activeReel + 1} (${lenSec.toFixed(1)}s)`);
+      }
+      return false;
+    } catch (err) {
+      liveInput.stop();
+      setStatus(err?.message || 'Permissão de microfone recusada');
+      return false;
+    }
+  },
+  onToggleBinaural: async (enabled) => {
+    await ensureAudio();
+    binauralStage.setEnabled(enabled);
+    setStatus(enabled ? 'Binaural 3D HRTF ativo' : 'Binaural 3D desativado');
+    return enabled;
+  },
+  onExportSfzStems: async () => {
+    await ensureAudio();
+    window.__tapePendingSfz = true;
+    workletNode?.port.postMessage({ type: 'requestActiveBuffer', reel: state.activeReel });
+  },
+  onClockTick: (msg) => {
+    if (msg.playing === false && state.running) toggleAudio();
+    else if (msg.playing === true && !state.running) toggleAudio();
+  },
+  onMacroXY: (msg) => {
+    if (typeof msg.x === 'number') {
+      state.crosstalk = Math.max(0, Math.min(1, msg.x));
+      if (rngCrosstalk) rngCrosstalk.value = String(Math.round(state.crosstalk * 100));
+      if (valCrosstalk) valCrosstalk.textContent = `${Math.round(state.crosstalk * 100)}%`;
+    }
+    if (typeof msg.y === 'number') {
+      state.dualHeadOffset = Math.max(0, Math.min(0.5, msg.y * 0.5));
+      if (rngCanon) rngCanon.value = String(Math.round(state.dualHeadOffset * 100));
+      if (valCanon) valCanon.textContent = `${Math.round(state.dualHeadOffset * 100)}%`;
+    }
+    pushAllStateToWorklet();
+  },
+  onBinauralUpdate: (msg) => {
+    if (typeof msg.enabled === 'boolean') binauralStage.setEnabled(msg.enabled);
+    binauralStage.setSpatial(msg);
+  },
+  onSetlistRecall: (cue) => {
+    if (cue?.presetId) applyDemoPreset(cue.presetId);
+  },
+  onThemeSync: (themeId) => {
+    document.documentElement.dataset.theme = themeId;
   }
 });
