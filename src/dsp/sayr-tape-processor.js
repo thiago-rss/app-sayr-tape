@@ -1,9 +1,12 @@
 /**
- * sayr-tape-processor.js (v1.0.0) — 4 rolos assíncronos independentes em AudioWorklet.
+ * sayr-tape-processor.js (v2.0.0) — Até 8 órbitas assíncronas independentes em AudioWorklet.
  * - Crossfade de emenda (splice) de 20 ms
  * - Loop In / Loop Out editáveis por rolo (micro-loop slicing)
- * - Tape Stop físico com inércia de capstan (rampa suave até 0x)
- * - Desgaste/LPF, Feedback (echo tap), Saturação assimétrica e Wow/Flutter audíveis em tempo real
+ * - Tape Stop físico com inércia de capstan
+ * - v2.0: Acoplamento Magnético Entre Órbitas (crosstalk + FM nos cruzamentos)
+ * - v2.0: Cabeçote Duplo em Cânone (dualHeadOffset com leitura Hermite estéreo-cruzada)
+ * - v2.0: Oxidação Alquímica progressiva (envelhecimento espectral vivo no buffer)
+ * - v2.0: Corte & Permuta de Fita (spliceReel) e exportação do rolo ativo para ponte inter-app
  */
 
 const MAX_SECONDS = 30;
@@ -56,12 +59,14 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         solo: false,
         lpState: 0,
         playLpState: 0,
+        oxLpState: 0,
         hystState: 0,
         preEmphPrev: 0,
         wowPhase: i * 1.47,
         wowRate: wowRates[i],
         flutterPhase: i * 2.13,
-        rmsAcc: 0
+        rmsAcc: 0,
+        lastOut: 0
       });
     }
 
@@ -72,6 +77,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     this.tapeStop = false;
     this.motorFactor = 1.0;
     this.cascade = 0;
+    this.crosstalk = 0;
+    this.dualHeadOffset = 0;
+    this.oxidize = 0;
     this.toneHz = 14000;
     this.toneL = 0;
     this.toneR = 0;
@@ -113,6 +121,44 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     }
   }
 
+  spliceAndPermuteReel(reelIdx, slices = 6) {
+    const reel = this.reels[reelIdx];
+    if (!reel) return;
+    const len = reel.lengthSamples;
+    const count = Math.max(3, Math.min(12, slices));
+    const sliceLen = Math.floor(len / count);
+    if (sliceLen < 256) return;
+
+    const order = [];
+    for (let i = 0; i < count; i++) order.push(i);
+    // Deterministic-feeling Fisher-Yates using processor noise PRNG
+    for (let i = count - 1; i > 0; i--) {
+      const j = Math.floor(((this.nextNoise() + 1) * 0.5) * (i + 1));
+      const tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+    }
+
+    const temp = new Float32Array(len);
+    const fade = Math.min(Math.floor(sampleRate * 0.01), Math.floor(sliceLen * 0.15));
+    for (let i = 0; i < count; i++) {
+      const srcOff = order[i] * sliceLen;
+      const dstOff = i * sliceLen;
+      const reverseSlice = (i % 3 === 1);
+      for (let k = 0; k < sliceLen && dstOff + k < len; k++) {
+        const sIdx = reverseSlice ? srcOff + (sliceLen - 1 - k) : srcOff + k;
+        let w = 1.0;
+        if (k < fade) w = 0.5 * (1 - Math.cos((Math.PI * k) / fade));
+        else if (k > sliceLen - fade) w = 0.5 * (1 - Math.cos((Math.PI * (sliceLen - k)) / fade));
+        temp[dstOff + k] = reel.buffer[sIdx] * w;
+      }
+    }
+    reel.buffer.set(temp, 0);
+    this.applySpliceCrossfade(reel.buffer, len);
+    const preview = reel.buffer.slice(0, len);
+    this.port.postMessage({ type: 'reelBufferUpdated', reel: reelIdx, samples: preview }, [preview.buffer]);
+  }
+
   handleMessage(msg) {
     if (!msg || typeof msg !== 'object') return;
     switch (msg.type) {
@@ -124,6 +170,21 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (reel && typeof msg.phase === 'number') {
           const p = ((msg.phase % 1) + 1) % 1;
           reel.playhead = p * reel.lengthSamples;
+        }
+        break;
+      }
+      case 'spliceReel': {
+        this.spliceAndPermuteReel(msg.reel ?? this.activeReel, msg.slices || 6);
+        break;
+      }
+      case 'requestActiveBuffer': {
+        const reel = this.reels[msg.reel ?? this.activeReel];
+        if (reel) {
+          const copy = reel.buffer.slice(0, reel.lengthSamples);
+          this.port.postMessage(
+            { type: 'activeBufferExport', reel: msg.reel ?? this.activeReel, sampleRate, samples: copy },
+            [copy.buffer]
+          );
         }
         break;
       }
@@ -170,6 +231,9 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         if (typeof msg.freeze === 'boolean') this.freeze = msg.freeze;
         if (typeof msg.tapeStop === 'boolean') this.tapeStop = msg.tapeStop;
         if (typeof msg.cascade === 'number') this.cascade = Math.max(0, Math.min(0.65, msg.cascade));
+        if (typeof msg.crosstalk === 'number') this.crosstalk = Math.max(0, Math.min(1, msg.crosstalk));
+        if (typeof msg.dualHeadOffset === 'number') this.dualHeadOffset = Math.max(0, Math.min(0.5, msg.dualHeadOffset));
+        if (typeof msg.oxidize === 'number') this.oxidize = Math.max(0, Math.min(1, msg.oxidize));
         if (typeof msg.toneHz === 'number') this.toneHz = Math.max(600, Math.min(16000, msg.toneHz));
         if (typeof msg.saturation === 'number') this.saturation = Math.max(0.5, Math.min(4.0, msg.saturation));
         if (typeof msg.wear === 'number') this.wear = Math.max(0, Math.min(0.95, msg.wear));
@@ -190,6 +254,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           reel.echoBuf.fill(0);
           reel.lpState = 0;
           reel.playLpState = 0;
+          reel.oxLpState = 0;
           reel.hystState = 0;
         }
         break;
@@ -206,6 +271,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
           reel.playhead = reel.loopStart * reel.lengthSamples;
           reel.lpState = 0;
           reel.playLpState = 0;
+          reel.oxLpState = 0;
           reel.hystState = 0;
         }
         break;
@@ -273,7 +339,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     const playLpAlpha = Math.min(1.0, 1 - Math.exp((-2 * Math.PI * wearCutoff) / sampleRate));
     const lpAlpha = 0.08 + (1 - this.wear) * 0.85;
     const toneAlpha = this.toneHz >= 15500 ? 1.0 : Math.min(1.0, 1 - Math.exp((-2 * Math.PI * this.toneHz) / sampleRate));
-    const hissLevel = this.wear * this.wear * 0.008;
+    const hissLevel = (this.wear * this.wear * 0.008) + (this.oxidize * 0.004);
     const twoPiOverSr = (2 * Math.PI) / sampleRate;
     const activeCount = this.activeCount || 4;
     const anySolo = this.reels.slice(0, activeCount).some((r) => r.solo);
@@ -281,7 +347,6 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
     const motorRate = this.tapeStop ? 1 / (sampleRate * 0.55) : 1 / (sampleRate * 0.25);
 
     for (let i = 0; i < blockLen; i++) {
-      // Physical capstan inertia ramp for Tape Stop
       if (this.motorFactor < motorTarget) this.motorFactor = Math.min(motorTarget, this.motorFactor + motorRate);
       else if (this.motorFactor > motorTarget) this.motorFactor = Math.max(motorTarget, this.motorFactor - motorRate);
 
@@ -298,12 +363,30 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         const winLen = winEnd - winStart;
         const buf = reel.buffer;
 
+        // Magnetic cross-orbit coupling (crosstalk + subtle FM when neighbor head is near)
+        let crossBleed = 0;
+        let crossFm = 0;
+        if (this.crosstalk > 0.005 && activeCount > 1) {
+          const neighbor = this.reels[(rIdx + 1) % activeCount];
+          const pA = reel.playhead / len;
+          const pB = neighbor.playhead / neighbor.lengthSamples;
+          let dPhase = Math.abs(pA - pB);
+          if (dPhase > 0.5) dPhase = 1 - dPhase;
+          if (dPhase < 0.08) {
+            const prox = 1 - dPhase / 0.08;
+            crossBleed = neighbor.lastOut * this.crosstalk * 0.32 * prox;
+            crossFm = neighbor.lastOut * this.crosstalk * 0.045 * prox;
+          }
+        }
+
         reel.wowPhase += reel.wowRate * twoPiOverSr;
         if (reel.wowPhase > 6.28318530718) reel.wowPhase -= 6.28318530718;
         reel.flutterPhase += 6.7 * twoPiOverSr;
         if (reel.flutterPhase > 6.28318530718) reel.flutterPhase -= 6.28318530718;
 
-        const mod = (1 + this.wowDepth * reel.drift * (Math.sin(reel.wowPhase) + 0.35 * Math.sin(reel.flutterPhase))) * this.motorFactor;
+        const oxDrift = 1 + this.oxidize * 0.006 * Math.sin(reel.wowPhase * 0.37);
+        const mod = (1 + this.wowDepth * reel.drift * (Math.sin(reel.wowPhase) + 0.35 * Math.sin(reel.flutterPhase)) + crossFm) * oxDrift * this.motorFactor;
+
         const pos = reel.playhead;
         const i0 = Math.floor(pos);
         const frac = pos - i0;
@@ -311,7 +394,6 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         const i1 = (i0 + 1) % len;
         const i2 = (i0 + 2) % len;
 
-        // Smooth edge crossfade at Loop In / Loop Out window
         let winEnv = 1.0;
         const edgeFade = Math.min(256, Math.floor(winLen * 0.1));
         const rel = i0 - winStart;
@@ -319,6 +401,28 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         else if (rel > winLen - edgeFade && rel <= winLen) winEnv = Math.max(0, (winLen - rel) / edgeFade);
 
         const readSample = hermite4(buf[im1], buf[i0], buf[i1], buf[i2], frac) * winEnv * (this.motorFactor > 0.01 ? 1 : this.motorFactor * 100);
+
+        // Dual-Head Canon secondary read
+        let canonSample = 0;
+        if (this.dualHeadOffset > 0.005) {
+          const offSamples = this.dualHeadOffset * winLen;
+          let pos2 = pos + offSamples;
+          if (pos2 >= winEnd) pos2 = winStart + (pos2 - winEnd);
+          const j0 = Math.floor(pos2);
+          const jFrac = pos2 - j0;
+          const jm1 = (j0 - 1 + len) % len;
+          const j1 = (j0 + 1) % len;
+          const j2 = (j0 + 2) % len;
+          canonSample = hermite4(buf[jm1], buf[j0], buf[j1], buf[j2], jFrac) * winEnv * 0.62;
+        }
+
+        // Progressive Alchemical Tape Oxidation (live gentle HF softening & micro-saturation in-place)
+        if (this.oxidize > 0.01 && !this.freeze && this.motorFactor > 0.1) {
+          reel.oxLpState += 0.18 * (buf[i0] - reel.oxLpState);
+          const oxRate = this.oxidize * 0.00018;
+          const aged = warmTapeSaturate(reel.oxLpState * 1.04, 1.0 + this.oxidize * 0.8);
+          buf[i0] = buf[i0] * (1 - oxRate) + aged * oxRate;
+        }
 
         if (this.cascade > 0.001 && !this.freeze && prevReelOut !== 0) {
           buf[i0] = warmTapeSaturate(buf[i0] * (1 - this.cascade * 0.25) + prevReelOut * this.cascade * 0.35, this.saturation);
@@ -334,7 +438,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
 
         const echoSample = reel.echoBuf[reel.echoPtr];
         const fbEcho = this.freeze ? 0 : Math.min(0.72, reel.feedback * 0.62);
-        const colored = readSample + echoSample * fbEcho * 0.45;
+        const colored = readSample + crossBleed + echoSample * fbEcho * 0.45;
         reel.playLpState += playLpAlpha * (colored - reel.playLpState);
         reel.echoBuf[reel.echoPtr] = warmTapeSaturate(reel.playLpState, 1.0 + this.wear * 0.6);
         reel.echoPtr = (reel.echoPtr + 1) % reel.echoBuf.length;
@@ -342,12 +446,14 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
         const audible = anySolo ? reel.solo : !reel.muted;
         const satOut = warmTapeSaturate(reel.playLpState + (hissLevel > 0 && this.motorFactor > 0.05 ? this.nextNoise() * hissLevel : 0), this.saturation);
         const outSample = audible ? satOut * reel.gain : 0;
+        const canonOut = audible ? warmTapeSaturate(canonSample, this.saturation) * reel.gain : 0;
+        reel.lastOut = outSample;
         prevReelOut = outSample;
         reel.rmsAcc += outSample * outSample;
 
         const panAngle = (reel.pan * 0.5 + 0.5) * 1.57079632679;
-        mixL += outSample * Math.cos(panAngle);
-        mixR += outSample * Math.sin(panAngle);
+        mixL += outSample * Math.cos(panAngle) + canonOut * Math.sin(panAngle);
+        mixR += outSample * Math.sin(panAngle) + canonOut * Math.cos(panAngle);
 
         let nextPos = pos + reel.speed * mod;
         if (nextPos >= winEnd) nextPos = winStart + (nextPos - winEnd);
@@ -370,9 +476,7 @@ class SayrTapeProcessor extends AudioWorkletProcessor {
       this.bounceL.push(new Float32Array(outL));
       this.bounceR.push(new Float32Array(outR));
       this.bounceFrames += blockLen;
-      if (this.bounceFrames >= this.bounceTargetFrames) {
-        this.finishBounce();
-      }
+      if (this.bounceFrames >= this.bounceTargetFrames) this.finishBounce();
     }
 
     this.telemetryCounter += 1;

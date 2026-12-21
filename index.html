@@ -43,10 +43,19 @@
           <div id="reel-tabs" class="chip-group" role="tablist" aria-label="Selecionar rolo"></div>
           <div class="row-wrap">
             <select id="sel-demo-preset" aria-label="Presets de demonstração">
-              <option value="">Receitas Oníricas…</option>
-              <option value="polyrhythm-primes">Polirritmia Prima (Fitas Sintéticas)</option>
-              <option value="harmonic-varispeed">Oitavas &amp; Reverso (Varispeed)</option>
-              <option value="lofi-drift">Fita Desgastada (Histerese &amp; Drift)</option>
+              <option value="">12 Artefatos Oníricos…</option>
+              <option value="polyrhythm-primes">1. Polirritmia Prima (Fitas Sintéticas)</option>
+              <option value="harmonic-varispeed">2. Oitavas &amp; Reverso (Varispeed)</option>
+              <option value="lofi-drift">3. Fita Desgastada (Histerese &amp; Drift)</option>
+              <option value="hijaz-canon">4. Cânone Hijaz (Cabeçote Duplo)</option>
+              <option value="obsidian-drone">5. Drone Obsidiana (Sub-Oitavas)</option>
+              <option value="magnetic-storm">6. Tempestade Magnética (Crosstalk)</option>
+              <option value="alchemical-decay">7. Decaimento Alquímico (Oxidação)</option>
+              <option value="glass-bells">8. Sinos de Vidro (Agudos Cristalinos)</option>
+              <option value="micro-glitch">9. Micro-Cortes Relógio (Loops Curtos)</option>
+              <option value="bayati-amber">10. Âmbar Bayati (3/4 de Tom)</option>
+              <option value="velvet-reverse">11. Veludo Reverso (Espelho Total)</option>
+              <option value="astral-cathedral">12. Catedral Astral (Deriva Longa)</option>
             </select>
             <select id="sel-sample-wav" aria-label="Amostras WAV de teste">
               <option value="">Amostras .WAV…</option>
@@ -124,6 +133,7 @@
             <button id="btn-reverse" type="button">⇄ Reverso</button>
             <button id="btn-freeze" type="button">❄ Freeze</button>
             <button id="btn-sync-heads" type="button">◎ Sync</button>
+            <button id="btn-splice" type="button" title="Cortar e permutar segmentos da fita ativa">✂ Splice</button>
           </div>
         </section>
 
@@ -134,18 +144,21 @@
           </div>
           <div class="orbital-pair arc-slot-2">
             <label class="dream-knob" data-label="Saturação"><strong id="val-sat">1.35×</strong><input id="rng-sat" type="range" min="0.5" max="3.5" step="0.05" value="1.35" /><span class="knob-label">Saturação</span></label>
+            <label class="dream-knob is-mini" data-label="Crosstalk"><strong id="val-crosstalk">0%</strong><input id="rng-crosstalk" type="range" min="0" max="1" step="0.01" value="0" /><span class="knob-label">Crosstalk</span></label>
           </div>
           <div class="orbital-pair arc-slot-3">
             <label class="dream-knob" data-label="Desgaste"><strong id="val-wear">28%</strong><input id="rng-wear" type="range" min="0" max="0.9" step="0.01" value="0.28" /><span class="knob-label">Desgaste</span></label>
+            <label class="dream-knob is-mini" data-label="Cânone"><strong id="val-canon">0%</strong><input id="rng-canon" type="range" min="0" max="0.5" step="0.01" value="0" /><span class="knob-label">Cânone</span></label>
           </div>
           <div class="orbital-pair arc-slot-4">
             <label class="dream-knob" data-label="Drift"><strong id="val-drift">1.00×</strong><input id="rng-drift" type="range" min="0" max="2" step="0.05" value="1" /><span class="knob-label">Drift / Wow</span></label>
-            <label class="dream-knob is-mini" data-label="Tone"><strong id="val-tone">14kHz</strong><input id="rng-tone" type="range" min="800" max="16000" step="100" value="14000" /><span class="knob-label">Tom</span></label>
+            <label class="dream-knob is-mini" data-label="Oxidação"><strong id="val-oxidize">0%</strong><input id="rng-oxidize" type="range" min="0" max="1" step="0.01" value="0" /><span class="knob-label">Oxidação</span></label>
           </div>
         </section>
 
         <section class="dream-pod">
-          <div class="pod-title"><span>Arquivo &amp; Bounce</span></div>
+          <div class="pod-title"><span>Tom &amp; Arquivo</span><strong id="val-tone">14kHz</strong></div>
+          <input id="rng-tone" type="range" min="800" max="16000" step="100" value="14000" aria-label="Filtro de Tom" />
           <button type="button" class="btn-sigil" data-drawer-toggle="drawer-tape-io">✦ Exportar, Stems &amp; Pack</button>
         </section>
       </aside>

@@ -1,5 +1,6 @@
 import { initSayrShell } from './ui/sayr-shell.js';
 import { encodeWavArrayBufferFromChannels, triggerBlobDownload } from './core/wav-encoder.js';
+import { MasterWavRecorder, SayrSyncBridge, mountStudioPerformanceBar } from './core/sayr-studio-bridge.js';
 import {
   TAPE_DEMO_PRESETS,
   exportTapeSayrPack,
@@ -10,7 +11,9 @@ import { TapeCanvasRenderer } from './ui/tape-canvas.js';
 
 const APP_SLUG = 'sayr-tape';
 const MUSICAL_RATIOS = [-2, -1.5, -1, -0.75, -0.6667, -0.5, 0.5, 0.6667, 0.75, 1, 1.5, 2];
-const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sayr-sync-v1') : null;
+const syncBridge = new SayrSyncBridge(APP_SLUG);
+const syncChannel = syncBridge.channel;
+const masterRecorder = new MasterWavRecorder(APP_SLUG);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -28,6 +31,9 @@ const state = {
   freeze: false,
   tapeStop: false,
   cascade: 0,
+  crosstalk: 0,
+  dualHeadOffset: 0,
+  oxidize: 0,
   toneHz: 14000,
   micActive: false,
   bouncing: false,
@@ -392,6 +398,9 @@ function pushAllStateToWorklet() {
     freeze: state.freeze,
     tapeStop: state.tapeStop,
     cascade: state.cascade,
+    crosstalk: state.crosstalk,
+    dualHeadOffset: state.dualHeadOffset,
+    oxidize: state.oxidize,
     toneHz: state.toneHz,
     saturation: state.saturation,
     wear: state.wear,
@@ -434,9 +443,17 @@ async function ensureAudio() {
             triggerBlobDownload(new Blob([ab], { type: 'audio/wav' }), `sayr-tape-stem-R${idx + 1}.wav`);
           });
           setStatus('4 Stems WAV exportados');
+        } else if (msg?.type === 'reelBufferUpdated') {
+          state.wavePeaks[msg.reel] = extractWavePeaks(msg.samples);
+          drawMiniWaveforms();
+          setStatus(`R${msg.reel + 1} recortado & permutado`);
+        } else if (msg?.type === 'activeBufferExport') {
+          syncBridge.sendAudioTransfer('sayr-body', msg.samples, msg.sampleRate, `Sayr Tape R${msg.reel + 1}`);
+          setStatus(`R${msg.reel + 1} enviado ao Sayr Body`);
         }
       };
       workletNode.connect(audioCtx.destination);
+      await masterRecorder.attach(audioCtx, workletNode);
       pushAllStateToWorklet();
     }
     if (audioCtx.state !== 'running') await audioCtx.resume();
@@ -456,8 +473,14 @@ async function applyDemoPreset(presetId) {
   await ensureAudio();
   state.saturation = preset.saturation;
   state.wear = preset.wear;
-  state.reels = preset.reels.map((r) => ({ loopStart: 0, loopEnd: 1, ...r }));
+  state.crosstalk = preset.crosstalk ?? 0;
+  state.dualHeadOffset = preset.dualHeadOffset ?? 0;
+  state.oxidize = preset.oxidize ?? 0;
+  preset.reels.forEach((r, idx) => {
+    state.reels[idx] = { loopStart: 0, loopEnd: 1, ...r };
+  });
   syncControlsToActiveReel();
+  syncV2Controls();
   pushAllStateToWorklet();
 
   const sr = audioCtx.sampleRate;
@@ -961,7 +984,132 @@ function setOrbitCount(nextCount) {
   }
   if (typeof syncMixerStrips === 'function') syncMixerStrips();
   if (typeof syncControlsToActiveReel === 'function') syncControlsToActiveReel();
-  showToast(`${state.activeCount} órbita(s) ativa(s) no Astrolábio`);
+  setStatus(`${state.activeCount} órbita(s) ativa(s)`);
 }
 btnOrbitDec?.addEventListener('click', () => setOrbitCount(state.activeCount - 1));
 btnOrbitInc?.addEventListener('click', () => setOrbitCount(state.activeCount + 1));
+
+// v2.0.0 Alquimia da Fita (Crosstalk, Cânone, Oxidação, Splice) + Studio Bridge
+const rngCrosstalk = document.getElementById('rng-crosstalk');
+const valCrosstalk = document.getElementById('val-crosstalk');
+const rngCanon = document.getElementById('rng-canon');
+const valCanon = document.getElementById('val-canon');
+const rngOxidize = document.getElementById('rng-oxidize');
+const valOxidize = document.getElementById('val-oxidize');
+const btnSplice = document.getElementById('btn-splice');
+
+function syncV2Controls() {
+  if (rngCrosstalk && valCrosstalk) {
+    rngCrosstalk.value = String(state.crosstalk);
+    valCrosstalk.textContent = `${Math.round(state.crosstalk * 100)}%`;
+  }
+  if (rngCanon && valCanon) {
+    rngCanon.value = String(state.dualHeadOffset);
+    valCanon.textContent = `${Math.round(state.dualHeadOffset * 200)}%`;
+  }
+  if (rngOxidize && valOxidize) {
+    rngOxidize.value = String(state.oxidize);
+    valOxidize.textContent = `${Math.round(state.oxidize * 100)}%`;
+  }
+}
+
+rngCrosstalk?.addEventListener('input', () => {
+  state.crosstalk = Number(rngCrosstalk.value);
+  if (valCrosstalk) valCrosstalk.textContent = `${Math.round(state.crosstalk * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setGlobal', crosstalk: state.crosstalk });
+});
+rngCanon?.addEventListener('input', () => {
+  state.dualHeadOffset = Number(rngCanon.value);
+  if (valCanon) valCanon.textContent = `${Math.round(state.dualHeadOffset * 200)}%`;
+  workletNode?.port.postMessage({ type: 'setGlobal', dualHeadOffset: state.dualHeadOffset });
+});
+rngOxidize?.addEventListener('input', () => {
+  state.oxidize = Number(rngOxidize.value);
+  if (valOxidize) valOxidize.textContent = `${Math.round(state.oxidize * 100)}%`;
+  workletNode?.port.postMessage({ type: 'setGlobal', oxidize: state.oxidize });
+});
+btnSplice?.addEventListener('click', async () => {
+  await ensureAudio();
+  workletNode?.port.postMessage({ type: 'spliceReel', reel: state.activeReel, slices: 6 });
+});
+syncV2Controls();
+
+syncBridge.onCV((cv) => {
+  if (typeof cv.energy === 'number') {
+    const targetSat = Math.max(0.5, Math.min(3.5, 1.0 + cv.energy * 2.1));
+    state.saturation = targetSat;
+    if (rngSat && valSat) { rngSat.value = String(targetSat); valSat.textContent = targetSat.toFixed(2); }
+    workletNode?.port.postMessage({ type: 'setGlobal', saturation: targetSat });
+  }
+  if (typeof cv.x === 'number') {
+    const r = state.reels[state.activeReel];
+    if (r) {
+      const targetDrift = Math.max(0.2, Math.min(2.0, 0.5 + cv.x * 1.4));
+      r.drift = targetDrift;
+      workletNode?.port.postMessage({ type: 'setReelParam', reel: state.activeReel, drift: targetDrift });
+    }
+  }
+});
+
+syncBridge.onAudioTransfer(async (msg) => {
+  await ensureAudio();
+  const samples = new Float32Array(msg.samples);
+  const lenSec = Math.min(30, Math.max(0.5, samples.length / (msg.sampleRate || audioCtx.sampleRate)));
+  state.reels[state.activeReel].lengthSec = Number(lenSec.toFixed(1));
+  state.wavePeaks[state.activeReel] = extractWavePeaks(samples);
+  workletNode.port.postMessage({ type: 'loadBuffer', reel: state.activeReel, samples }, [samples.buffer]);
+  hasAudioLoaded = true;
+  syncControlsToActiveReel();
+  drawMiniWaveforms();
+  setStatus(`Recebido em R${state.activeReel + 1}: ${msg.label || msg.source}`);
+});
+
+mountStudioPerformanceBar({
+  appSlug: APP_SLUG,
+  onStatus: setStatus,
+  captureSnapshot: () => ({
+    saturation: state.saturation,
+    wear: state.wear,
+    cascade: state.cascade,
+    crosstalk: state.crosstalk,
+    dualHeadOffset: state.dualHeadOffset,
+    oxidize: state.oxidize,
+    toneHz: state.toneHz,
+    reels: state.reels.slice(0, state.activeCount).map((r) => ({ ...r }))
+  }),
+  applySnapshot: (snap) => {
+    if (typeof snap.saturation === 'number') state.saturation = snap.saturation;
+    if (typeof snap.wear === 'number') state.wear = snap.wear;
+    if (typeof snap.cascade === 'number') state.cascade = snap.cascade;
+    if (typeof snap.crosstalk === 'number') state.crosstalk = snap.crosstalk;
+    if (typeof snap.dualHeadOffset === 'number') state.dualHeadOffset = snap.dualHeadOffset;
+    if (typeof snap.oxidize === 'number') state.oxidize = snap.oxidize;
+    if (typeof snap.toneHz === 'number') state.toneHz = snap.toneHz;
+    if (Array.isArray(snap.reels)) {
+      snap.reels.forEach((r, idx) => { if (state.reels[idx]) state.reels[idx] = { ...state.reels[idx], ...r }; });
+    }
+    syncControlsToActiveReel();
+    syncV2Controls();
+    pushAllStateToWorklet();
+  },
+  onToggleRecordWav: async () => {
+    await ensureAudio();
+    if (!masterRecorder.recording) {
+      masterRecorder.start();
+      setStatus('● Gravando WAV 24-bit…');
+      return true;
+    }
+    await masterRecorder.stop(true);
+    setStatus('WAV 24-bit exportado');
+    return false;
+  },
+  onToggleCvLink: (on) => {
+    syncBridge.setCvEnabled(on);
+    setStatus(on ? 'Link CV ativo (escutando Kinetix/Studio)' : 'Link CV desligado');
+  },
+  sendAudioLabel: '↗ Enviar → Body',
+  onSendAudio: async () => {
+    await ensureAudio();
+    workletNode?.port.postMessage({ type: 'requestActiveBuffer', reel: state.activeReel });
+  }
+});

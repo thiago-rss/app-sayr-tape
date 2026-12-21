@@ -406,6 +406,15 @@ export class TapeCanvasRenderer {
       ctx.beginPath();
       ctx.arc(headPt.x, headPt.y, headR * 0.32, 0, Math.PI * 2);
       ctx.fill();
+
+      // v2.0 Dual-Head Canon secondary glowing diamond head
+      if ((state.dualHeadOffset || 0) > 0.005 && !reel.muted) {
+        const canonAngle = ((phase + state.dualHeadOffset) % 1) * Math.PI * 2 - Math.PI * 0.5;
+        const cPt = this.orbitPoint(i, canonAngle, geom, level);
+        ctx.fillStyle = pal.accent2;
+        ctx.globalAlpha = 0.78;
+        this.drawShard(ctx, cPt.x, cPt.y, headR * 0.68, tangent + 0.3);
+      }
       ctx.restore();
 
       // Quiet floating telemetry tag anchored near top lobe
@@ -418,24 +427,27 @@ export class TapeCanvasRenderer {
       }
     }
 
-    // 4. Curved Bezier Resonance Filaments between sounding heads
+    // 4. Curved Bezier Resonance Filaments & Magnetic Crosstalk Sparks
     if (activeHeads.length >= 2) {
+      const xtalk = state.crosstalk || 0;
       ctx.save();
       for (let a = 0; a < activeHeads.length; a++) {
         const b = (a + 1) % activeHeads.length;
         const hA = activeHeads[a];
         const hB = activeHeads[b];
+        const dist = Math.hypot(hA.x - hB.x, hA.y - hB.y);
+        const spark = xtalk > 0.02 && dist < maxR * 0.55;
         const g = ctx.createLinearGradient(hA.x, hA.y, hB.x, hB.y);
-        g.addColorStop(0, hA.color);
-        g.addColorStop(1, hB.color);
+        g.addColorStop(0, spark ? pal.accent : hA.color);
+        g.addColorStop(1, spark ? pal.accent2 : hB.color);
         ctx.strokeStyle = g;
-        ctx.globalAlpha = Math.min(0.36, (hA.level + hB.level) * 0.18);
-        ctx.lineWidth = 1.05;
+        ctx.globalAlpha = spark ? Math.min(0.85, 0.35 + xtalk * 0.55) : Math.min(0.36, (hA.level + hB.level) * 0.18);
+        ctx.lineWidth = spark ? 1.8 + xtalk * 1.4 : 1.05;
         ctx.beginPath();
         ctx.moveTo(hA.x, hA.y);
         ctx.quadraticCurveTo(
-          cx + Math.sin(this.t + a) * 26,
-          cy + Math.cos(this.t + b) * 26,
+          cx + Math.sin(this.t * (spark ? 6 : 1) + a) * (spark ? 38 : 26),
+          cy + Math.cos(this.t * (spark ? 6 : 1) + b) * (spark ? 38 : 26),
           hB.x,
           hB.y
         );

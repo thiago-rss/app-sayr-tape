@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'sayr-tape-';
-const CACHE_NAME = 'sayr-tape-v18';
+const CACHE_NAME = 'sayr-tape-v20';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -15,7 +15,9 @@ const PRECACHE_URLS = [
   './src/core/ring-buffer-hermite.js',
   './src/dsp/sayr-tape-processor.js',
   './src/dsp/tape-demo-presets.js',
-  './src/ui/tape-canvas.js'
+  './src/ui/tape-canvas.js',
+  './src/core/sayr-studio-bridge.js',
+  './src/dsp/master-recorder-worklet.js',
 ];
 
 self.addEventListener('install', (event) => {
